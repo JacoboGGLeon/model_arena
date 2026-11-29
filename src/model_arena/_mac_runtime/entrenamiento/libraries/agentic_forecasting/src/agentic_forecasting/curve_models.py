@@ -78,7 +78,7 @@ def make_batch(series, refs, spec, candidate, device, calendar, observed):
         for key, period in (("history_calendar", "historical"), ("future_calendar", "future")):
             if declared[period]:
                 features[key] = features[key][..., [calendar.names.index(name) for name in declared[period]]]
-    if getattr(candidate, "transform", None) == "linear_history" and getattr(candidate, "family", "encoder_decoder") == "encoder_decoder":
+    if getattr(candidate, "transform", None) == "linear_history" and getattr(candidate, "family", "encoder_decoder") in ("encoder_decoder", "encoder_sac"):
         features["history_y"] = features["history_y"].sinh()
     for key in ("history_calendar", "future_calendar"):
         if key in features:
@@ -174,3 +174,23 @@ def predict_curves(model, series, end, spec, candidate, device, calendar):
         baseline[:, :, 0, 0] = history[:, -1, None]
     arguments = dict(target=candidate.target, window=interval['window'], multiplier=interval['multiplier'])
     return mad_envelopes(values, history, **arguments), mad_envelopes(baseline, history, **arguments)
+
+
+def predict_sac_sample(model, series, end, spec, candidate, device, calendar, *, seed):
+    """Evaluate one sampled action from the same checkpoint in native units."""
+    if candidate.family != "encoder_sac":
+        raise ValueError("Sampling requires an encoder_sac checkpoint")
+    generator = torch.Generator(device=device).manual_seed(seed)
+
+    class Sample(nn.Module):
+        def forward(self, features):
+            center = model(features)
+            noise = torch.randn(center.shape, generator=generator, device=center.device, dtype=center.dtype)
+            return center + noise * model.network.log_std.clamp(-6, 2).exp()
+
+    previous = model.training
+    model.eval()
+    try:
+        return predict_curves(Sample(), series, end, spec, candidate, device, calendar)
+    finally:
+        model.train(previous)

@@ -1,5 +1,9 @@
 # 0.1.10
 
+## 0.1.11
+
+- Add the one-step Gaussian encoder_sac actor–critic, seeded sampling and a matched encoder_decoder comparison profile.
+
 - Add six independent MAC profiles with validated per-objective trial budgets and balanced input allocation.
 - Add encoder–decoder residuals over fixed and learned baselines and a global LightGBM forecaster.
 - Preserve the MAD envelopes and MAC 2 layouts. Use registered model definitions for capabilities, search, construction and fit.

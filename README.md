@@ -2,7 +2,7 @@
 
 Explicit forecasting competition and observable learning histories.
 
-Version **0.1.10**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.10"`.
+Version **0.1.11**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.11"`.
 Source: https://github.com/JacoboGGLeon/model_arena · PyPI: https://pypi.org/project/model-arena-sdk/.
 
 The import remains `model_arena`. Default dependencies cover training, AWS publication and Observatory; no extras are required for the ADA workflow. This release includes a generic forecasting core and a MAC migration adapter. Previous releases exercised the storage profile end-to-end in ADA, including S3/Athena publication. The MAD profile is tested locally with synthetic data.
@@ -30,7 +30,7 @@ publication = arena.publish(release, destination='publications')
 The default installation includes the complete forecasting and monitoring runtime. In ADA, retain the corporate pip/Artifactory configuration. Do not print `pip config list` or embed tokens in notebooks.
 
 ```bash
-python -m pip install "model-arena-sdk==0.1.10"
+python -m pip install "model-arena-sdk==0.1.11"
 ```
 
 In ADA, keep the existing Artifactory indexes and approved CUDA-compatible PyTorch installation. No package index or CUDA build is forced by the SDK. Default installation includes PyTorch and the dashboard dependencies; imports remain lazy and reading results does not initialize CUDA. Existing extras remain available for compatibility.
@@ -204,7 +204,7 @@ ReLU, GELU and Tanh are searched for all seven families. For NLinear and DLinear
 
 The models emit one point per horizon, fit with normalized MAE. The MAD envelope and the original MAC 2 Engine 3 confirmation rules use the same protocol as 0.1.8. Create a new project to run the expanded search.
 
-## Independent MAC runs (0.1.10)
+## Independent MAC runs (0.1.11)
 
 Pick one YAML from `examples/mac_groups` per run. Use a unique project directory for each. The project freezes its search plan, calendar, configuration, runtime and input provenance. The notebook in the ADA bundle uses the same API.
 
@@ -239,3 +239,7 @@ delivery = project.postprocess()
 The encoder–decoder profiles search MLP, GRU and compact TFT. The first three slots of each input cover the three encoders. Optuna TPE searches the remaining hyperparameters. For the fixed baseline group, saldo learns a residual from the last observed balance and variación uses zero as a control. For the learned baseline group, the residual decoder receives detached copies of the encoder representation and point prediction. The two weighted MAE terms train the base and correction. Selection uses the corrected point. LightGBM shares a model across all accounts and horizons for each target and incorporates the horizon as a feature. During HPO, early stopping uses a tail inside the training history when enough data is available.
 
 The run profiles declare model names, compatible inputs, budget per target and optional model-specific parameters. Installed extensions can register a model definition through the `model_arena.mac_models` entry-point group. The definition implements the `ForecasterDefinition` protocol for feature capabilities, study validation, parameter suggestions, construction and training. A model can validate its own YAML `options` without changing the run schema. The MAC profile supports its accounting-specific saldo and variación outputs. The generic `ModelArena` API accepts its own target schema and forecaster registry.
+
+### Encoder SAC experiment
+
+Select the `07_encoder_sac` MAC profile to compare `encoder_sac` with `encoder_decoder` on the same folds and inputs. The actor samples normalized forecast trajectories. Two critics estimate the immediate negative scaled MAE, with terminal windows and configurable entropy temperature. Ranking uses the Gaussian median, and the MAC envelope uses historical MAD. Use `predict_sac_sample` for seeded sampling from the fitted actor.
