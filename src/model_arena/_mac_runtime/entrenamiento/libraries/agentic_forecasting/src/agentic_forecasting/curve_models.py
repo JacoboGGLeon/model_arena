@@ -5,6 +5,8 @@ import torch
 from torch import nn
 from types import SimpleNamespace
 
+from model_arena.profiles.encoder_sac import VARIANTS
+from model_arena.approximation import references, trajectory_loss
 from model_arena.mad import mad_envelopes, point_forecast
 from model_arena.models.engine import predict_batches, train_quantiles
 from model_arena.profiles.forecasters import model_definitions
@@ -34,6 +36,7 @@ def legacy_tft_encoder(targets, width, depth, dropout, activation):
 class CurveTFT(nn.Module):
     def __init__(self, spec, candidate, dropout):
         super().__init__()
+        self.label_index = getattr(candidate, "label_index", None)
         self.target_names = (candidate.target,) if getattr(candidate, "target", None) else TARGETS
         targets = len(self.target_names)
         declared = getattr(candidate, "input_features", None)
@@ -78,7 +81,7 @@ def make_batch(series, refs, spec, candidate, device, calendar, observed):
         for key, period in (("history_calendar", "historical"), ("future_calendar", "future")):
             if declared[period]:
                 features[key] = features[key][..., [calendar.names.index(name) for name in declared[period]]]
-    if getattr(candidate, "transform", None) == "linear_history" and getattr(candidate, "family", "encoder_decoder") in ("encoder_decoder", "encoder_sac"):
+    if getattr(candidate, "transform", None) == "linear_history" and getattr(candidate, "family", "encoder_decoder") in ("encoder_decoder", *VARIANTS):
         features["history_y"] = features["history_y"].sinh()
     for key in ("history_calendar", "future_calendar"):
         if key in features:
@@ -99,11 +102,53 @@ def make_batch(series, refs, spec, candidate, device, calendar, observed):
         features['scales'] = features['scales'][..., index:index+1]
         if truth is not None:truth = truth[..., index:index+1]
         if anchor_native is not None:anchor_native = anchor_native[..., index:index+1, :]
+    if observed and hasattr(candidate, "label_index"):
+        labels = [references(series[i].values, origin, spec.horizon, target=candidate.target,
+                             window=candidate.interval["window"], multiplier=candidate.interval["multiplier"])
+                  [:, candidate.label_index] for i, origin in refs]
+        truth = torch.as_tensor(np.stack(labels), dtype=torch.float32, device=device).unsqueeze(-1)
+        truth = truth / features["scales"][:, None, :]
     return features, anchor_native, truth
+
+
+def component_candidate(candidate, index):
+    return SimpleNamespace(**dict(vars(candidate), label_index=index))
+
+
+class ApproximationModel(nn.Module):
+    def __init__(self, spec, candidate, dropout):
+        super().__init__()
+        self.heads = nn.ModuleList(CurveTFT(spec, component_candidate(candidate, i), dropout) for i in range(3))
+
+    def forward(self, features):
+        return torch.cat([head(features) for head in self.heads], dim=-1)
+
+
+def restore_network(spec, candidate, dropout):
+    if getattr(candidate, "approximation", False):
+        return ApproximationModel(spec, candidate, dropout)
+    return CurveTFT(spec, candidate, dropout)
 
 
 def fit_curves(series, end, spec, candidate, device, calendar, config, on_epoch=None, monitor=None):
     definition = model_definitions()[getattr(candidate, "family", "encoder_decoder")]
+    if getattr(candidate, "approximation", False) and not hasattr(candidate, "label_index"):
+        result = ApproximationModel(spec, candidate, config["dropout"])
+        histories = []
+        for i in range(3):
+            member = component_candidate(candidate, i)
+            rows = []
+            result.heads[i] = fit_curves(series, end, spec, member, device, calendar, config,
+                                         on_epoch=rows.append, monitor=monitor)
+            histories.append(rows)
+        if on_epoch:
+            for epoch in range(max(map(len, histories))):
+                rows = [history[min(epoch, len(history)-1)] for history in histories]
+                combined = {k: np.mean([r[k] for r in rows]) if rows[0][k] is not None else None
+                            for k in rows[0]}
+                combined["epoch"] = epoch + 1
+                on_epoch(combined)
+        return result
     return definition.fit(
         fit_neural=fit_neural, make_network=CurveTFT, make_batch=make_batch, series=series, end=end,
         spec=spec, candidate=candidate, device=device, calendar=calendar, config=config,
@@ -144,13 +189,18 @@ def fit_neural(*, series, end, spec, candidate, device, calendar, config, on_epo
         print(f'Época {epoch}/{spec.epochs} · pérdida {loss:.6g}', flush=True)
 
     loss = None
+    hybrid = hasattr(candidate, "label_index")
+    criterion = trajectory_loss if hybrid else torch.abs
+    if hybrid:
+        def loss(features, truth):
+            return criterion(model(features) - truth)
     residual = getattr(candidate, "residual", {})
     if residual.get("baseline") == "learned":
         def loss(features, truth):
             corrected, base = model.network.forecasts(features["history_y"], features.get("history_calendar"),
                                                        features.get("future_calendar"))
             weight = residual["base_weight"]
-            return weight * (truth - base).abs() + (1 - weight) * (truth - corrected).abs()
+            return weight * criterion(truth - base) + (1 - weight) * criterion(truth - corrected)
 
     train_quantiles(model, optimizer, schedule, epochs=spec.epochs, batch_size=spec.batch_size,
                     quantiles=CURVE_PROBS, batch=batch_training, on_epoch=record, accumulate_double=False,
@@ -169,21 +219,29 @@ def predict_curves(model, series, end, spec, candidate, device, calendar):
         return values, baseline
     interval = candidate.interval
     history = np.stack([s.values[max(0, end - interval['window']):end, 0] for s in series])
-    baseline = np.zeros_like(values)
+    baseline = np.zeros_like(values[..., :1])
     if candidate.target == "saldo":
         baseline[:, :, 0, 0] = history[:, -1, None]
     arguments = dict(target=candidate.target, window=interval['window'], multiplier=interval['multiplier'])
-    return mad_envelopes(values, history, **arguments), mad_envelopes(baseline, history, **arguments)
+    baseline = mad_envelopes(baseline, history, **arguments)
+    if getattr(candidate, "approximation", False):
+        return values, baseline
+    return mad_envelopes(values, history, **arguments), baseline
 
 
 def predict_sac_sample(model, series, end, spec, candidate, device, calendar, *, seed):
     """Evaluate one sampled action from the same checkpoint in native units."""
-    if candidate.family != "encoder_sac":
+    if candidate.family not in VARIANTS:
         raise ValueError("Sampling requires an encoder_sac checkpoint")
     generator = torch.Generator(device=device).manual_seed(seed)
 
     class Sample(nn.Module):
         def forward(self, features):
+            if isinstance(model, ApproximationModel):
+                centers = [head(features) for head in model.heads]
+                return torch.cat([center + torch.randn(center.shape, generator=generator, device=center.device)
+                                  * head.network.log_std.clamp(-6, 2).exp()
+                                  for center, head in zip(centers, model.heads)], dim=-1)
             center = model(features)
             noise = torch.randn(center.shape, generator=generator, device=center.device, dtype=center.dtype)
             return center + noise * model.network.log_std.clamp(-6, 2).exp()

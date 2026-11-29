@@ -1,4 +1,5 @@
 """One-step maximum-entropy actor–critic for historical forecast windows."""
+from copy import deepcopy
 import math
 
 import numpy as np
@@ -6,7 +7,43 @@ import torch
 from torch import nn
 from torch.distributions import Normal
 
+from ..approximation import trajectory_loss
 from .forecasters import TorchDefinition
+
+
+VARIANTS = {
+    "encoder_sac": (False, False),
+    "encoder_sac_future": (True, False),
+    "encoder_sac_replay": (False, True),
+    "encoder_sac_future_replay": (True, True),
+}
+
+
+def state_tensor(features):
+    return torch.cat([features[k].flatten(1) for k in
+                      ("history_y", "history_calendar", "future_calendar")
+                      if features.get(k) is not None], dim=1)
+
+
+class Replay:
+    """Fold-local ring: keep references to immutable windows and detached behavior actions."""
+    def __init__(self, capacity, action_shape):
+        self.capacity = capacity
+        self.refs = np.empty((capacity, 2), dtype=np.int64)
+        self.actions = np.empty((capacity, *action_shape), dtype=np.float32)
+        self.rewards = np.empty(capacity, dtype=np.float32)
+        self.writes = 0
+
+    def add_and_sample(self, refs, actions, rewards, rng):
+        size = min(len(refs), self.capacity)
+        slots = (self.writes + np.arange(len(refs)-size, len(refs))) % self.capacity
+        self.refs[slots] = refs[-size:]
+        self.actions[slots] = actions[-size:].detach().cpu().numpy()
+        self.rewards[slots] = rewards[-size:].detach().cpu().numpy()
+        self.writes += len(refs)
+        sample = rng.integers(min(self.writes, self.capacity), size=len(refs))
+        return (self.refs[sample], torch.as_tensor(self.actions[sample], device=actions.device),
+                torch.as_tensor(self.rewards[sample], device=rewards.device))
 
 
 class EncoderSAC(TorchDefinition):
@@ -17,11 +54,29 @@ class EncoderSAC(TorchDefinition):
 
     def suggest(self, trial, config, search, *, window):
         params = super().suggest(trial, config, search, window=window)
-        options = config.get("model_options", {}).get(self.name, {})
-        alpha = float(options.get("temperature", 0.05))
+        options = config.get("model_options", {})
+        if "temperature_range" in options:
+            lo, hi = map(float, options["temperature_range"])
+            if "temperature" in options or not 0 < lo < hi or not math.isfinite(hi):
+                raise ValueError("Declare one positive increasing temperature_range or a fixed temperature")
+            alpha = trial.suggest_float("sac_temperature", lo, hi, log=True)
+        else:
+            alpha = float(options.get("temperature", 0.05))
         if not math.isfinite(alpha) or alpha <= 0:
             raise ValueError("temperature must be finite and positive")
-        return dict(params, sac_temperature=alpha)
+        future, replay = VARIANTS[self.name]
+        params["sac_temperature"] = alpha
+        if future:
+            gamma = float(options.get("discount", 0.9))
+            if not 0 < gamma < 1:
+                raise ValueError("discount must be between zero and one")
+            params["sac_discount"] = gamma
+        if replay:
+            capacity = options.get("replay_capacity", 8192)
+            if type(capacity) is not int or capacity < 1:
+                raise ValueError("replay_capacity must be a positive integer")
+            params["sac_replay_capacity"] = capacity
+        return params
 
     def network(self, spec, candidate, dropout, **kwargs):
         actor = super().network(spec, candidate, dropout, **kwargs)
@@ -37,7 +92,15 @@ class EncoderSAC(TorchDefinition):
         if last < first or not series:
             raise ValueError("Insufficient causal training windows")
         actor_opt = torch.optim.AdamW(model.parameters(), lr=candidate.lr, weight_decay=candidate.weight_decay)
-        critics = None
+        future, replay = VARIANTS[self.name]
+        replay_rng = np.random.default_rng(np.random.SeedSequence([spec.seed, 1]))
+        buffer = target_critics = critics = None
+        if future and first + spec.horizon > last:
+            raise ValueError("Future reward requires two complete horizons inside the training fold")
+
+        def distribution(center):
+            return Normal(center, model.network.log_std.clamp(-6, 2).exp())
+
         samples = max(spec.samples_per_epoch, len(series))
         for epoch in range(1, spec.epochs + 1):
             model.train()
@@ -49,11 +112,9 @@ class EncoderSAC(TorchDefinition):
                 sl = slice(start, start + spec.batch_size)
                 refs = list(zip(accounts[sl], origins[sl]))
                 features, _, truth = make_batch(series, refs, spec, candidate, device, calendar, True)
-                state = torch.cat([features[k].flatten(1) for k in
-                                   ("history_y", "history_calendar", "future_calendar")
-                                   if features.get(k) is not None], dim=1)
+                state = state_tensor(features)
                 mean = model(features)
-                policy = Normal(mean, model.network.log_std.clamp(-6, 2).exp())
+                policy = distribution(mean)
                 action = policy.rsample()
                 if critics is None:
                     dim = state.shape[1] + action[0].numel()
@@ -61,12 +122,43 @@ class EncoderSAC(TorchDefinition):
                                             nn.Linear(candidate.width, 1)) for _ in range(2)).to(device)
                     critic_opt = torch.optim.AdamW(critics.parameters(), lr=candidate.lr,
                                                    weight_decay=candidate.weight_decay)
-                reward = -(action.detach().squeeze(-1) - truth).abs().mean(dim=(1, 2))
-                logged = torch.cat((state, action.detach().flatten(1)), dim=1)
+                    if future:
+                        target_critics = deepcopy(critics).requires_grad_(False)
+                error = action.detach().squeeze(-1) - truth
+                reward = -(trajectory_loss(error) if hasattr(candidate, "label_index")
+                           else error.abs()).mean(dim=(1, 2))
+                logged_action = action.detach()
+                if replay:
+                    if buffer is None:
+                        buffer = Replay(candidate.sac_replay_capacity, action.shape[1:])
+                    refs, logged_action, reward = buffer.add_and_sample(refs, action, reward, replay_rng)
+                    features, _, _ = make_batch(series, refs, spec, candidate, device, calendar, True)
+                    state = state_tensor(features)
+                    policy = distribution(model(features))
+                    action = policy.rsample()
+                if future:
+                    # One action forecasts H observations. Advance only after its reward is observable.
+                    idx = [i for i, (_, origin) in enumerate(refs) if origin + spec.horizon <= last]
+                    if idx:
+                        next_refs = [(refs[i][0], refs[i][1] + spec.horizon) for i in idx]
+                        with torch.no_grad():
+                            nxt, _, _ = make_batch(series, next_refs, spec, candidate, device, calendar, True)
+                            next_policy = distribution(model(nxt))
+                            next_action = next_policy.sample()
+                            pair = torch.cat((state_tensor(nxt), next_action.flatten(1)), dim=1)
+                            next_value = torch.minimum(*(q(pair).flatten() for q in target_critics))
+                            entropy_term = next_policy.log_prob(next_action).flatten(1).mean(1)
+                            reward[idx] += candidate.sac_discount * (
+                                next_value - candidate.sac_temperature * entropy_term)
+                logged = torch.cat((state, logged_action.flatten(1)), dim=1)
                 critic_loss = sum(nn.functional.smooth_l1_loss(q(logged).flatten(), reward) for q in critics)
                 critic_opt.zero_grad()
                 critic_loss.backward()
                 critic_opt.step()
+                if future:
+                    with torch.no_grad():
+                        for target, online in zip(target_critics.parameters(), critics.parameters()):
+                            target.lerp_(online, 0.005)
                 critics.requires_grad_(False)
                 proposed = torch.cat((state, action.flatten(1)), dim=1)
                 value = torch.minimum(*(q(proposed).flatten() for q in critics))

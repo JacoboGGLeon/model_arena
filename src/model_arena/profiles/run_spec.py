@@ -61,6 +61,7 @@ class RunSpec(Contract):
     name: Identifier
     models: list[GroupMember] = Field(min_length=1)
     objectives: dict[Identifier, PositiveInt] = Field(min_length=1)
+    approximation: bool = False
     sampler_startup: PositiveInt = 3
     residuals: dict[Identifier, ResidualSpec] = Field(default_factory=dict)
     tree_search: TreeSearch | None = None
@@ -87,6 +88,9 @@ class RunSpec(Contract):
         reference_budget = next(iter(self.objectives.values())) // len(models)
         return {
             **base,
+            "approximation": self.approximation,
+            **({"policies": {**base.get("policies", {}), "selection_metric": "hybrid_mae_rmse"}}
+               if self.approximation else {}),
             "objectives": list(self.objectives),
             "inputs": list(dict.fromkeys(alias for inputs in models.values() for alias in inputs)),
             "families": dict.fromkeys(models, reference_budget),

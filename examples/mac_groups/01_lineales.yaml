@@ -1,4 +1,5 @@
 name: 01_lineales
+approximation: true
 objectives:
   saldo: 24
   variacion: 24

@@ -95,8 +95,8 @@ class MacProject:
                 raise ValueError("MAD activations must be a unique subset of ReLU, GELU, Tanh")
             if interval.window > training["model"]["window"]:
                 raise ValueError("MAD reference window cannot exceed the training lookback")
-            if curves["policies"]["selection_metric"] != "scaled_mae":
-                raise ValueError("MAD point forecasts require selection_metric=scaled_mae")
+            if curves["policies"]["selection_metric"] != ("hybrid_mae_rmse" if curves.get("approximation") else "scaled_mae"):
+                raise ValueError("Selection metric inconsistent with the declared MAD approximation mode")
         curves["interval"] = interval.model_dump()
         studies = study_plan(curves, training["model"]["epochs"])
         if run_spec is not None:

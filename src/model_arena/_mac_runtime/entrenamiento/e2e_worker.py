@@ -49,4 +49,4 @@ def execute(run,config,stage,device='cuda',resume=True):
  dump(run/'source/operational_axis.json',dict(dates=axis,source='authoritative calendar intersect Engine1 operational dates before selection'))
  outputs=[p for p in (run/'source').glob('*') if p.is_file()]
  dump(receipt,dict(stage=stage,status='PASS',seconds=time.time()-start,configuration_sha256=sha(lock),outputs={str(p.relative_to(run)):sha(p) for p in outputs}))
- print('Ingesta PASS ·',frame.height,'filas',flush=True)
+ print(f'Ingesta PASS · {frame.height:,} filas · {len(axis)} días · {axis[0]} a {axis[-1]} · {time.time()-start:.1f}s · {run / "source/engine1.parquet"}',flush=True)

@@ -1,4 +1,5 @@
 name: 03_encoder_decoder
+approximation: true
 objectives:
   saldo: 24
   variacion: 24

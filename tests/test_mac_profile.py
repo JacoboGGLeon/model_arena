@@ -13,7 +13,7 @@ from model_arena.storage import digest
 
 
 @pytest.mark.train
-@pytest.mark.parametrize("calendar_kind", ["csv", "parquet", "artifact", "families", "dates_only", "pooled", "mad", "group_residual", "group_tree"])
+@pytest.mark.parametrize("calendar_kind", ["csv", "parquet", "artifact", "families", "dates_only", "pooled", "mad", "group_residual", "group_tree", "group_approx","group_sac","group_approx_tree","group_approx_blocks"])
 def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypatch, calendar_kind):
     # Subprocesses inherit the CPU torch installation used by this test session.
     import torch
@@ -24,6 +24,7 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
         str(Path(model_arena.__file__).resolve().parent.parent),
         str(Path(torch.__file__).parents[1]),
         str(Path(optuna.__file__).parents[1]),
+        *os.environ.get("PYTHONPATH", "").split(os.pathsep),
     ]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(dict.fromkeys(paths)))
     dates = pd.date_range("2025-01-01", periods=90).strftime("%Y-%m-%d").tolist()
@@ -156,13 +157,18 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
             interval={"method": "mad", "window": 4},
             policies={"selection_metric": "scaled_mae"},
         )
-        tree = calendar_kind == "group_tree"
+        tree = calendar_kind in ("group_tree","group_approx_tree")
+        families = {"group_sac":["encoder_sac","encoder_sac_future","encoder_sac_replay","encoder_sac_future_replay"],
+                    "group_approx_blocks":["nlinear","dlinear","rlinear","nbeats","nhits","tide"]}.get(calendar_kind, ["lightgbm" if tree else "encoder_decoder"])
+        approx = calendar_kind not in ("group_residual","group_tree")
+        budget = 2 * len(families)
         group = RunSpec.model_validate({
             "name": calendar_kind,
-            "models": [{"model": "lightgbm" if tree else "encoder_decoder", "inputs": ["X0", "X3"]}],
-            "objectives": {"saldo": 2, "variacion": 2},
+            "approximation": approx,
+            "models": [{"model": name, "inputs": ["X0"] if calendar_kind=="group_approx_blocks" else ["X0","X3"]} for name in families],
+            "objectives": {"saldo": budget, "variacion": budget},
             "tree_search": {"threads": 1, "min_data_in_leaf": [2]} if tree else None,
-            "residuals": {} if tree else {
+            "residuals": {} if tree or calendar_kind in ("group_approx_blocks","group_sac") else {
                 "saldo": {"baseline": "last"}, "variacion": {"baseline": "learned", "widths": [4]},
             },
         })
@@ -181,8 +187,8 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
     assert project.calendar_provenance()["feature_count"] == width
     if group is not None:
         plan = project.plan()
-        assert plan["trials_by_objective"] == {"saldo": 2, "variacion": 2}
-        assert plan["hpo_fits"] == 12
+        assert plan["trials_by_objective"] == {"saldo": budget, "variacion": budget}
+        assert plan["hpo_fits"] == budget*6
     if calendar_kind == "mad":
         plan = project.plan()
         assert len(plan["studies"]) == 14 and plan["hpo_fits"] == 96
@@ -238,7 +244,7 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
         if saved['candidate']['family']!='encoder_decoder':
             assert not any(key.startswith('external.networks.1.') for key in saved['state_dict'])
     chosen = pl.read_parquet(project.path / "run/curvas/winners_FUTURO.parquet")
-    assert chosen.height == 6
+    assert chosen.height == (18 if group and group.approximation else 6)
     assert set(chosen["target"]) == {"saldo", "variacion"}
     assert chosen.unique(["account_id", "target"]).height == 6
     before = {str(p): digest(p) for p in weights}

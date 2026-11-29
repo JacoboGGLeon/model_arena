@@ -1,4 +1,5 @@
 name: 02_bloques
+approximation: true
 objectives:
   saldo: 24
   variacion: 24

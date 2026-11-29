@@ -11,7 +11,7 @@ class MacPolicy(Contract):
     eligibility: Literal["complete_finite"] = "complete_finite"
     segmenter: Literal["saldo_entropy", "none"] = "saldo_entropy"
     transform: Literal["family_default", "linear_history"] = "family_default"
-    selection_metric: Literal["pinball", "scaled_mae"] = "pinball"
+    selection_metric: Literal["pinball", "scaled_mae", "hybrid_mae_rmse"] = "pinball"
     fallback: list[Literal["currency_budget", "budget", "global"]] = [
         "currency_budget", "budget", "global"
     ]

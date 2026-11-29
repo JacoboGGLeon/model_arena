@@ -81,6 +81,9 @@ def source_groups(source,scratch):
 
 def read_prediction(path,inventory,targets=('saldo','variacion'),*,mad=False):
  frame=pl.read_parquet(path)
+ if 'reference_value' in frame.columns and 'raw_forecast' not in frame.columns:
+  from model_arena.approximation import reconcile_limits
+  frame=reconcile_limits(frame)
  methods=[x for x in frame['method'].unique().to_list() if x!='Persistencia']
  if len(methods)!=1:raise ValueError(f'{path}: se esperaba un modelo más Persistencia')
  keys=['account_id','currency','date','target','fold']
@@ -182,8 +185,9 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
   aid=route['account_id']
   if route.get('target'):
    item=assignments.setdefault(aid,dict(candidate={},selection_source={}))
-   item['candidate'][route['target']]=route['candidate']
-   item['selection_source'][route['target']]=route['selection_source']
+   key = route['target'] + (('/'+route['component']) if route.get('component') else '')
+   item['candidate'][key]=route['candidate']
+   item['selection_source'][key]=route['selection_source']
   else:assignments[aid]=route
  for route in assignments.values():
   for key in ['candidate','selection_source']:
@@ -353,6 +357,10 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
    units={'saldo':'Moneda nativa','variacion':'Moneda nativa'},
    metrics=['SMAPE','MAE','RMSE'] if mad else ['SMAPE','MAE','RMSE','Coverage'],routing=['account_id','target']) | {'interval_method':interval['method']},
   population_hashes=population_hashes,engine3_reference_sha256=REFERENCE_SHA256,training_available=bool(training_path),delivery_load_date=str(load_date),created_at=datetime.now(timezone.utc).isoformat())
+ if report.get('config',{}).get('curvas',{}).get('approximation'):
+  manifest['protocol']='Aproximación causal L/y/U. Score nativo 0.5 MAE + 0.5 RMSE por trayectoria. F1–F3 usados en selección.'
+  manifest['view']['routing']=['account_id','target','component']
+  manifest['view']['components']={'Q2.5':'limite_inferior_MAD','Q50':'puntual','Q97.5':'limite_superior_MAD'}
  manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
  for name in ['_context.parquet','_sorted_source.parquet']:(out/name).unlink(missing_ok=True)
  progress('Preparación completa: '+str(manifest_path))

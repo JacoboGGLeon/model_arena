@@ -80,6 +80,10 @@ def execute(project, stage):
                     )
                     if getattr(candidate,"target",None):
                         frame=frame.filter(pl.col("target")==candidate.target)
+                    if 'component' in chosen.columns:
+                        routes = chosen.filter(pl.col('candidate') == candidate_id)
+                        frame = frame.join(routes.select('account_id','target','component'),
+                                           on=['account_id','target','component'],how='semi')
                     pieces.append(
                         frame.with_columns(
                             pl.col("method").alias("candidate_model"),
@@ -90,7 +94,11 @@ def execute(project, stage):
                         )
                     )
                 output = root / "predicciones" / f"Winner_{fold}.parquet"
-                write_parquet(pl.concat(pieces), output)
+                frame = pl.concat(pieces)
+                if "component" in chosen.columns:
+                    from ..approximation import reconcile_limits
+                    frame = reconcile_limits(frame)
+                write_parquet(frame, output)
                 write_parquet(chosen, root / f"winners_{fold}.parquet")
                 return dict(
                     modelo="Winner",

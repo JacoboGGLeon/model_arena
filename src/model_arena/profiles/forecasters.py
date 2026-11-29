@@ -98,8 +98,8 @@ def model_definitions() -> dict[str, ForecasterDefinition]:
 
     definitions = {name: TorchDefinition(name) for name in FAMILIES}
     definitions["encoder_decoder"] = TorchDefinition("encoder_decoder", encoder_search=True)
-    from .encoder_sac import EncoderSAC
-    definitions["encoder_sac"] = EncoderSAC("encoder_sac", encoder_search=True)
+    from .encoder_sac import EncoderSAC, VARIANTS
+    definitions.update({name: EncoderSAC(name, encoder_search=True) for name in VARIANTS})
     definitions["lightgbm"] = LightGBMDefinition()
     for entry in entry_points(group="model_arena.mac_models"):
         if entry.name in definitions:

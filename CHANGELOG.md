@@ -1,5 +1,11 @@
 # 0.1.10
 
+## 0.1.12
+
+- Learn causal lower MAD, observed point and upper MAD trajectories independently in the seven example profiles. Score individual series in native units with equal-weight trajectory MAE and RMSE; normalize across series for HPO.
+- Route each target and component separately. Preserve raw forecasts and mark crossed operational limits projected to the midpoint.
+- Add three SAC variants and entropy-temperature tuning. Share prepared daily Athena extracts across projects under the same workspace using content signatures.
+
 ## 0.1.11
 
 - Add the one-step Gaussian encoder_sac actor–critic, seeded sampling and a matched encoder_decoder comparison profile.

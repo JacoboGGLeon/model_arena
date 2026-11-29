@@ -333,6 +333,7 @@ class AwsAdapter:
         calendar_table.after(cutoff, horizon)
         self.pin = pin
         self.bounds = {"first_date": first, "cutoff": cutoff, "snapshot_load_date": pin}
+        print(f"Periodo · carga {pin} · historia {first} a {cutoff} · horizonte {horizon}", flush=True)
         self._save("bounds.json", self.bounds)
         return self.bounds
 
@@ -350,6 +351,7 @@ class AwsAdapter:
         axis = sorted(observed & set(calendar_table.dates))
         if not axis or axis[-1] != self.bounds["cutoff"]:
             raise ValueError("Operational calendar does not reach source cutoff")
+        print(f"Eje operativo · {len(axis)} días · {axis[0]} a {axis[-1]}", flush=True)
         return axis
 
     def ctes(self):
@@ -434,6 +436,8 @@ class AwsAdapter:
             },
             "scope": "current snapshot taxonomy, not point-in-time historical classification",
         }
+        print(f"Calidad · {counts} · {len(orphan)} series excluidas · {len(conflicts)} conflictos", flush=True)
+        print(f"Universo por taxonomía y signo · {classification_distribution}", flush=True)
         self._save("contracts.json", receipt)
         if receipt["status"] != "PASS":
             raise ValueError(
@@ -463,12 +467,54 @@ class AwsAdapter:
             self.ctes()
             + f"""SELECT cross_key_id account_id,CAST(cutoff_date AS VARCHAR) date,{amount} balance,currency_id currency,taxonomy,account_sign sign,CAST(DATE '{self.pin}' AS VARCHAR) load_date,fx,CAST(source_load_date AS VARCHAR) source_load_date,source_taxonomy,source_sign,source_variation variation FROM joined"""
         )
+        from model_arena.day_cache import prepare_days
+        columns = ("account_id","balance","currency","taxonomy","sign","fx","source_load_date",
+                   "source_taxonomy","source_sign","variation")
+        signature_sql = (f"SELECT date AS day, COUNT(*) AS rows_count, "
+                         f"to_hex(checksum(ROW({','.join(columns)}))) AS signature "
+                         f"FROM ({sql}) prepared GROUP BY date ORDER BY date")
+        daily = self.records(signature_sql, "prepared_signatures")
+        cache = self.root.parent.parent / "prepared_history"
+        namespace = hashlib.sha256((self.table+self.fx_table+s.storage_base_uri).encode()).hexdigest()
+        def fetch(days):
+            wanted = ",".join("'" + date.fromisoformat(d).isoformat() + "'" for d in days)
+            print(f"Exportación · {len(days)} días nuevos o modificados · {days[0]} a {days[-1]}", flush=True)
+            return self.export_prepared(f"SELECT * FROM ({sql}) prepared WHERE date IN ({wanted})", "unload")
+        frame = prepare_days(cache / namespace, daily, fetch,
+                             lambda: self.records(signature_sql, "verified_signatures"))
+        frame = frame.with_columns(pl.lit(self.pin).alias("load_date")).sort(["account_id","date"])
+        if set(frame["date"].unique().to_list()) - set(calendar_table.dates):
+            raise ValueError("History contains dates missing from ADA calendar")
+        if frame.height != receipt["counts"]["total_rows"]:
+            raise ValueError(
+                "UNLOAD row count differs from validated snapshot; source may have changed"
+            )
+        self._save(
+            "manifest.json",
+            {
+                "rows": frame.height,
+                "accounts": frame["account_id"].n_unique(),
+                "snapshot": self.bounds,
+                "calendar_sha256": calendar_table.source_sha256,
+                "selection": "candidate pool interleaved by current taxonomy; final eligibility and sampling applied locally",
+                "account_limit": s.account_limit,
+                "amount_basis_input": s.amount_basis,
+                "canonical_balance_basis": "native",
+                "metadata_policy": receipt["policy"],
+                "prepared_days": len(daily),
+            },
+        )
+        print(f"Integridad · {frame.height:,} filas verificadas · {frame['account_id'].n_unique():,} series", flush=True)
+        return frame
+
+    def export_prepared(self, sql, name):
+        s = self.settings
         bucket, prefix = split_s3(s.storage_base_uri)
-        owned = f"{prefix}/{s.run_prefix}/{self.run_id}/source/unload/"
+        owned = f"{prefix}/{s.run_prefix}/{self.run_id}/source/{name}/"
         uri = f"s3://{bucket}/{owned}"
         self.query(
             f"UNLOAD ({sql}) TO '{uri}' WITH (format='PARQUET',compression='SNAPPY')",
-            "unload",
+            name,
         )
         paths = []
         parts = self.evidence / "parts"
@@ -490,29 +536,7 @@ class AwsAdapter:
                 paths.append(local)
         if not paths:
             raise ValueError("Athena UNLOAD produced no Parquet data")
-        frame = pl.scan_parquet(paths).collect().sort(["account_id", "date"])
-        if set(frame["date"].unique().to_list()) - set(calendar_table.dates):
-            raise ValueError("History contains dates missing from ADA calendar")
-        if frame.height != receipt["counts"]["total_rows"]:
-            raise ValueError(
-                "UNLOAD row count differs from validated snapshot; source may have changed"
-            )
-        self._save(
-            "manifest.json",
-            {
-                "rows": frame.height,
-                "accounts": frame["account_id"].n_unique(),
-                "snapshot": self.bounds,
-                "calendar_sha256": calendar_table.source_sha256,
-                "selection": "candidate pool interleaved by current taxonomy; final eligibility and sampling applied locally",
-                "account_limit": s.account_limit,
-                "amount_basis_input": s.amount_basis,
-                "canonical_balance_basis": "native",
-                "metadata_policy": receipt["policy"],
-                "unload_uri": uri,
-            },
-        )
-        return frame
+        return pl.scan_parquet(paths).collect()
 
     def audit_classifications(self):
         if not self.settings.classification_audit_enabled:
@@ -579,6 +603,7 @@ class AwsAdapter:
                     "PLANCO unavailable; keeping the canonical account IDs. Inspect source/account_plan.json",
                     flush=True,
                 )
+        print(f"PLANCO · {result['status']} · {len(result.get('rows', []))} fichas", flush=True)
         self._save("account_plan.json", result)
         return result
 

@@ -75,6 +75,16 @@ def candidate_for(trial, inp, cfg, *, window=20):
 
 def loss_rows(frame, candidate, inventory):
     error = (pl.col('observed')-pl.col('forecast'))/pl.col('scale')
+    if getattr(candidate, "approximation", False):
+        e = pl.col("forecast") - pl.col("reference_value")
+        group = ["account_id","currency","target","fold","component"]
+        return (frame.filter(pl.col("method") != REFERENCE).group_by(group)
+                .agg(e.abs().mean().alias("mae"), e.pow(2).mean().sqrt().alias("rmse"),
+                     pl.col("scale").first())
+                .with_columns(((pl.col("mae")+pl.col("rmse"))/2).alias("score"))
+                .join(inventory.select("account_id","budget","cohort"),on="account_id",validate="m:1")
+                .with_columns(pl.lit(candidate.id).alias("candidate"),pl.lit(candidate.inputs).alias("input"),
+                              pl.lit(candidate.family).alias("family")))
     tau = pl.col('component').replace_strict({'Q2.5':.025,'Q50':.5,'Q97.5':.975})
     frame = frame.filter(pl.col('method') != REFERENCE)
     if getattr(candidate, 'selection_metric', None) == 'scaled_mae':
@@ -119,7 +129,8 @@ def fit_saved(root, seen, dates, end, spec, candidate, fold, device, calendar, c
     path.parent.mkdir(exist_ok=True)
     if path.exists():
         saved = torch.load(path,map_location=device,weights_only=False)
-        model = CurveTFT(spec,candidate,cfg['dropout']).to(device)
+        from agentic_forecasting.curve_models import restore_network
+        model = restore_network(spec,candidate,cfg['dropout']).to(device)
         if saved.get('upstream_provenance') != getattr(getattr(model, 'external', None), 'provenance', None):
             raise ValueError('Cambió la implementación upstream del checkpoint')
         if cfg.get('calendar_sha256') and (
@@ -128,7 +139,7 @@ def fit_saved(root, seen, dates, end, spec, candidate, fold, device, calendar, c
         ):
             raise ValueError('Checkpoint incompatible con el esquema de calendario del candidato')
         state = saved['state_dict']
-        if not hasattr(model, 'external') and state and not next(iter(state)).startswith('network.'):
+        if not getattr(candidate, 'approximation', False) and not hasattr(model, 'external') and state and not next(iter(state)).startswith('network.'):
             state = {'network.' + key: value for key, value in state.items()}
         model.load_state_dict(state)
         history = saved.get('training_history')
@@ -170,8 +181,14 @@ def emit(model, series, dates, end, spec, candidate, fold, device, calendar):
         index = ('saldo','variacion').index(candidate.target)
         scales = scales[:,index:index+1]
         if observed is not None:observed = observed[...,index:index+1]
-    return make_frame(forecast,baseline,observed,series,dates[end:end+spec.horizon],candidate,fold,dates[end-1],scales)
-
+    frame = make_frame(forecast,baseline,observed,series,dates[end:end+spec.horizon],candidate,fold,dates[end-1],scales)
+    if getattr(candidate, "approximation", False) and observed is not None:
+        from model_arena.approximation import references
+        labels = np.stack([references(s.values,end,spec.horizon,target=candidate.target,
+                          window=candidate.interval["window"],multiplier=candidate.interval["multiplier"])
+                          for s in series]).ravel()
+        frame = frame.with_columns(pl.Series("reference_value", np.tile(labels, 2)))
+    return frame
 
 
 def run_study(run, config_path, device, *, stage="all"):
@@ -252,8 +269,9 @@ def run_study(run, config_path, device, *, stage="all"):
                 candidate.transform = cfg['policies']['transform']
                 candidate.selection_metric = cfg['policies']['selection_metric']
             if cfg.get("interval", {}).get("method") == "mad":
+                candidate.approximation = cfg.get("approximation", False)
                 candidate.interval = cfg["interval"]
-                candidate.selection_metric = "scaled_mae"
+                candidate.selection_metric = cfg["policies"]["selection_metric"]
             if pooled_inputs:
                 candidate.id = trial.user_attrs['candidate_id']
             elif 'families' in cfg and family=='encoder_decoder' and 'resume_candidate_id' not in trial.user_attrs:
@@ -277,6 +295,8 @@ def run_study(run, config_path, device, *, stage="all"):
                     write_parquet(frame,path)
                 scores.append(loss_rows(frame,candidate,inventory))
             table=pl.concat(scores);write_parquet(table,root/f'{candidate.id}_scores.parquet')
+            if getattr(candidate, 'approximation', False):
+                return (table['score']/table['scale']).mean()
             return table['score'].mean()
         unguarded_objective=objective
         def objective(trial, implementation=unguarded_objective):
@@ -335,10 +355,17 @@ def run_study(run, config_path, device, *, stage="all"):
             model=fit_saved(root,seen,dates,end,spec,candidate,fold,device,calendar,cfg)
             group=[s for s in [*seen,*atypical] if s.id in ids]
             frame=emit(model,group,dates,end,spec,candidate,fold,device,calendar)
+            if 'component' in chosen.columns:
+                frame=frame.join(chosen.filter(pl.col('candidate')==candidate.id).select('account_id','target','component'),
+                                 on=['account_id','target','component'],how='semi')
             pieces.append(frame.with_columns(pl.col('method').alias('candidate_model'),
                 pl.when(pl.col('method')==REFERENCE).then(pl.lit(REFERENCE)).otherwise(pl.lit('Winner')).alias('method')))
         output=root/'predicciones'/f'Winner_{fold}.parquet'
-        pl.concat(pieces).write_parquet(output)
+        frame=pl.concat(pieces)
+        if "component" in chosen.columns:
+            from model_arena.approximation import reconcile_limits
+            frame=reconcile_limits(frame)
+        frame.write_parquet(output)
         records.append(dict(modelo='Winner',fold=fold,origen=dates[end-1],desde=dates[end],hasta=dates[end+spec.horizon-1],predicciones=str(output.relative_to(root))))
         prior.append(fold)
     training_history=combine_history(root)

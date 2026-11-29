@@ -1,6 +1,8 @@
 """Post-epoch fixed-set loss measurement. No optimizer or checkpoint selection."""
 import numpy as np
 import torch
+from model_arena.approximation import trajectory_loss
+from types import SimpleNamespace
 from model_arena.mad import point_forecast
 from model_arena.disk import check_space
 from model_arena.loss_store import write_parquet
@@ -38,10 +40,15 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
             total=np.zeros(len(targets),dtype=np.float64);count=0
             with torch.inference_mode():
                 for start in range(0,len(refs),spec.batch_size):
-                    features,_,truth=make_batch(series,refs[start:start+spec.batch_size],spec,candidate,device,calendar,True)
+                    member = candidate
+                    if getattr(candidate, "approximation", False):
+                        member = SimpleNamespace(**dict(vars(candidate), label_index=model.label_index))
+                    features,_,truth=make_batch(series,refs[start:start+spec.batch_size],spec,member,device,calendar,True)
                     residual=truth.unsqueeze(-1)-model(features)
                     tau=truth.new_tensor(CURVE_PROBS)
                     elements=(residual.abs() if point else torch.maximum(tau*residual,(tau-1)*residual)).double()
+                    if getattr(candidate, "approximation", False):
+                        elements = trajectory_loss(residual.double()).expand_as(residual)
                     total+=elements.sum(dim=(0,1,3)).cpu().numpy()
                     individual=elements.mean(dim=(1,3)).cpu().numpy()
                     for (index,origin),values in zip(refs[start:start+spec.batch_size],individual):

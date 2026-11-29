@@ -1,4 +1,5 @@
 name: 05_residual_aprendido
+approximation: true
 objectives:
   saldo: 24
   variacion: 24
