@@ -251,6 +251,27 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
     predictions = project.predict()
     frame = pl.read_parquet(predictions)
     assert set(frame["account_id"]) == {"A", "B", "C"}
+    if group and group.approximation:
+        # Extend the known synthetic generator AFTER selection and final inference.
+        from model_arena.approximation import references
+        assert chosen.unique(["account_id","target","component"]).height == 18
+        scored = []
+        for index, aid in enumerate("ABC"):
+            j = np.arange(64)
+            y = 100 + 10 * index + j + np.sin(j)
+            values = np.column_stack((y, np.diff(y, prepend=0)))
+            for target in ("saldo","variacion"):
+                labels = references(values,60,4,target=target,window=4,multiplier=2)
+                for h, triple in enumerate(labels,1):
+                    for component,label in zip(("Q2.5","Q50","Q97.5"),triple):
+                        scored.append(dict(account_id=aid,target=target,h=h,component=component,label=label))
+        held = frame.join(pl.DataFrame(scored),on=["account_id","target","h","component"],validate="m:1")
+        assert held.height == frame.height == 144
+        err = pl.col("forecast")-pl.col("label")
+        comparison = held.group_by("account_id","target","component","method").agg(
+            ((err.abs().mean()+err.pow(2).mean().sqrt())/2).alias("score"))
+        assert comparison["score"].is_finite().all()
+        comparison.write_parquet(tmp_path/"held_out_scores.parquet")
     project.postprocess()
     assert before == {str(p): digest(p) for p in weights}
     manifest = json.loads((project.path / "release/publication.json").read_text())

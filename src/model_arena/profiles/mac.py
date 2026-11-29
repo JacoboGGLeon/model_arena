@@ -189,6 +189,7 @@ class MacProject:
             interval=training["curvas"].get("interval", {"method": "percentiles"}),
             input_search=InputSearchSpec.model_validate(training["curvas"].get("input_search", {})).model_dump(exclude_none=True),
             candidate_configurations=sum(item["trials"] for item in studies),
+            component_fits_per_candidate_fold=3 if training["curvas"].get("approximation") else 1,
             hpo_fits=sum(item["trials"] * item["folds"] for item in studies),
             final_epochs=training["curvas"].get("final_epochs", 75),
         )

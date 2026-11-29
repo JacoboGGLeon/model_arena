@@ -335,9 +335,20 @@ def run_study(run, config_path, device, *, stage="all"):
         'pruned_fold':pl.String,'pruned_epoch':pl.Int64}),root/'hpo_trials.parquet')
     scores=pl.concat(score_frames,how='diagonal_relaxed')
     if 'family' in scores.columns:scores=scores.with_columns(pl.col('family').fill_null('encoder_decoder'))
+    if 'component' in scores.columns:
+        # Candidates must cover the same evaluation grid within each objective.
+        grid = ['account_id','target','component','fold']
+        counts = scores.group_by(['candidate', *grid]).len()
+        if counts.filter(pl.col('len') != 1).height:
+            raise ValueError('Duplicated component score in evaluation grid')
+        expected = scores.select(grid).unique().group_by('target').len()
+        actual = scores.group_by('target','candidate').len().join(expected,on='target',suffix='_expected')
+        if actual.filter(pl.col('len') != pl.col('len_expected')).height:
+            raise ValueError('Incomplete evaluation coverage across candidates')
     write_parquet(scores,root/'scores.parquet')
     write(root/'candidatos.json',trials)
     family_dims=(['target'] if config['curvas'].get('objectives') else [])+(['family'] if 'family' in scores.columns else [])
+    if 'component' in scores.columns:family_dims.append('component')
     for name, groups in [('finalists_budget.parquet',['budget',*family_dims,'input']),('finalists_total.parquet',[*family_dims,'input'])]:
         finalists=scores.group_by(*groups,'candidate').agg(pl.col('score').mean()).sort(*groups,'score','candidate').unique(groups,keep='first')
         write_parquet(finalists,root/name)
