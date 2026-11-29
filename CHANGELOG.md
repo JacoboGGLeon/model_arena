@@ -1,4 +1,9 @@
-# 0.1.10
+# Changelog
+
+## 0.1.13
+
+- Explain Athena operations, frozen history, trial results, six component assignments and zero-shot provenance in the ADA notebook. Report raw crossing rates and magnitudes by objective and currency, and distinguish local deliveries from publication.
+
 
 ## 0.1.12
 

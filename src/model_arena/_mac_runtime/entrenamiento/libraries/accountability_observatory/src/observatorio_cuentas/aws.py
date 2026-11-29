@@ -183,6 +183,23 @@ class AwsAdapter:
             )["QueryExecutionId"]
             p.write_text(json.dumps({"query_execution_id": qid, "sha256": stamp}))
             p.with_suffix(".sql").write_text(sql)
+        purposes = {
+            "schema_history": "Verificar columnas del histórico de Engine 1",
+            "schema_fx": "Verificar columnas de tipos de cambio",
+            "metadata_partition": "Identificar la carga de referencia",
+            "bounds": "Determinar los límites de la historia disponible",
+            "snapshot_exclusions": "Identificar series excluidas del universo",
+            "contracts_classification_v2": "Evaluar controles de calidad del histórico",
+            "classification_distribution_v2": "Contar series por clasificación",
+            "same_load_conflicts": "Buscar importes incompatibles para la misma serie, día y carga",
+            "classification_snapshots": "Revisar la clasificación entre cargas",
+            "prepared_signatures": "Calcular las firmas diarias para reutilizar datos preparados",
+            "verified_signatures": "Verificar que la fuente sigue igual tras la extracción",
+            "unload": "Escribir en S3 los Parquet de los días que requieren extracción",
+            "account_plan": "Consultar las fichas del plan contable",
+            "operational_dates_v1": "Construir el eje de días operativos",
+        }
+        print(f"[Athena] {purposes.get(name, name)} · consulta {qid}", flush=True)
         started = time.monotonic()
         last = None
         last_log = 0
@@ -193,7 +210,7 @@ class AwsAdapter:
             state = execution["Status"]["State"]
             elapsed = time.monotonic() - started
             if state != last or elapsed - last_log >= 30:
-                print(f"[Athena] {name} {qid} {state} {elapsed:.0f}s", flush=True)
+                print(f"[Athena] {name} · {state} {elapsed:.0f}s", flush=True)
                 last = state
                 last_log = elapsed
             if state == "SUCCEEDED":
