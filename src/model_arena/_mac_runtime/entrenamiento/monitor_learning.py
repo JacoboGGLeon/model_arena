@@ -1,4 +1,5 @@
 """Post-epoch fixed-set loss measurement. No optimizer or checkpoint selection."""
+from model_arena.timing import timed
 import numpy as np
 import torch
 from model_arena.approximation import trajectory_loss
@@ -30,6 +31,7 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
         # This is called only when the fit has no completed checkpoint.
         for old in detail_path.glob("epoch_*.parquet"):
             old.unlink()
+    @timed("monitor")
     def measure(model):
         if detail_path is not None:
             check_space(detail_path, stage=f"{candidate.id} {fold} época")

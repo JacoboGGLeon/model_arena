@@ -1,12 +1,13 @@
 """TFT de doble cabeza para pronosticar las curvas móviles del Observatorio."""
 
+from model_arena.timing import timed
 import numpy as np
 import torch
 from torch import nn
 from types import SimpleNamespace
 
 from model_arena.profiles.encoder_sac import VARIANTS
-from model_arena.approximation import references, trajectory_loss
+from model_arena.approximation import series_references, trajectory_loss
 from model_arena.mad import mad_envelopes, point_forecast
 from model_arena.models.engine import predict_batches, train_quantiles
 from model_arena.profiles.forecasters import model_definitions
@@ -67,6 +68,7 @@ class CurveTFT(nn.Module):
         return model(features["history_y"], features.get("history_calendar"), features.get("future_calendar"))
 
 
+@timed("batch")
 def make_batch(series, refs, spec, candidate, device, calendar, observed):
     declared = getattr(candidate, "input_features", None)
     if declared is None:
@@ -103,7 +105,7 @@ def make_batch(series, refs, spec, candidate, device, calendar, observed):
         if truth is not None:truth = truth[..., index:index+1]
         if anchor_native is not None:anchor_native = anchor_native[..., index:index+1, :]
     if observed and hasattr(candidate, "label_index"):
-        labels = [references(series[i].values, origin, spec.horizon, target=candidate.target,
+        labels = [series_references(series[i], origin, spec.horizon, target=candidate.target,
                              window=candidate.interval["window"], multiplier=candidate.interval["multiplier"])
                   [:, candidate.label_index] for i, origin in refs]
         truth = torch.as_tensor(np.stack(labels), dtype=torch.float32, device=device).unsqueeze(-1)
@@ -138,7 +140,7 @@ def fit_curves(series, end, spec, candidate, device, calendar, config, on_epoch=
         for i in range(3):
             member = component_candidate(candidate, i)
             rows = []
-            result.heads[i] = fit_curves(series, end, spec, member, device, calendar, config,
+            result.heads[i] = timed("component_fit")(fit_curves)(series, end, spec, member, device, calendar, config,
                                          on_epoch=rows.append, monitor=monitor)
             histories.append(rows)
         if on_epoch:
