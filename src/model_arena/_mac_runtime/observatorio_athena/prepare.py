@@ -245,12 +245,13 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  writer.write('candidates',[dict(candidate=d['id'],input=d['inputs'],selection_score=d.get('score'),parameters_json=json.dumps(d,ensure_ascii=False,sort_keys=True)) for d in definitions])
  if (root/'hpo_trials.parquet').is_file():
   writer.write('hpo_trials',pl.read_parquet(root/'hpo_trials.parquet'))
+ reserved_f3=bool((report['config']['curvas'].get('run_spec') or {}).get('trials_per_model_input'))
  cv={};population_hashes={}
  for index,d in enumerate(definitions):
   progress(f"Métricas pareadas {index+1}/{len(definitions)} · {d['id']}")
   candidate_paths=sorted((root/'predicciones').glob(d['id']+'_F[123].parquet'))
 
-  if len(candidate_paths)!=3:raise ValueError('Faltan folds completos de '+d['id'])
+  if {p.stem.rsplit('_',1)[1] for p in candidate_paths}!=({'F1','F2'} if reserved_f3 else {'F1','F2','F3'}):raise ValueError('Faltan folds completos de '+d['id'])
   for path in candidate_paths:
    paired=read_prediction(path,inventory,targets=(d['target'],) if d.get('target') else ('saldo','variacion'),mad=mad)
    fold=paired['fold'][0]
@@ -415,7 +416,7 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
    metrics=['SMAPE','MAE','RMSE'] if mad else ['SMAPE','MAE','RMSE','Coverage'],routing=['account_id','target']) | {'interval_method':interval['method']},
   population_hashes=population_hashes,engine3_reference_sha256=REFERENCE_SHA256,training_available=bool(training_path),delivery_load_date=str(load_date),created_at=datetime.now(timezone.utc).isoformat())
  if report.get('config',{}).get('curvas',{}).get('approximation'):
-  manifest['protocol']='Aproximación causal L/y/U. Score nativo 0.5 MAE + 0.5 RMSE por trayectoria. F1–F3 usados en selección.'
+  manifest['protocol']='Aproximación causal L/y/U. Score nativo 0.5 MAE + 0.5 RMSE por trayectoria. ' + ('F1–F2 selección; F3 reservado.' if reserved_f3 else 'F1–F3 usados en selección.')
   manifest['view']['routing']=['account_id','target','component']
   manifest['view']['fold_reference']='fold_reference'
   manifest['view']['reference_parameters']={k:interval[k] for k in ('method','window','multiplier') if k in interval and (k!='multiplier' or interval['method']=='mad')}

@@ -1,8 +1,8 @@
 name: 01_lineales
 approximation: true
 objectives:
-  saldo: 24
-  variacion: 24
+  saldo: 18
+  variacion: 18
 models:
 - model: nlinear
   inputs: &id001
@@ -11,3 +11,4 @@ models:
   inputs: *id001
 - model: rlinear
   inputs: *id001
+trials_per_model_input: 6

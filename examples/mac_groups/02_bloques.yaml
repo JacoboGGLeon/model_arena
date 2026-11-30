@@ -1,8 +1,8 @@
 name: 02_bloques
 approximation: true
 objectives:
-  saldo: 24
-  variacion: 24
+  saldo: 54
+  variacion: 54
 models:
 - model: nbeats
   inputs:
@@ -16,3 +16,4 @@ models:
 - model: tide
   inputs: *id001
 sampler_startup: 2
+trials_per_model_input: 6

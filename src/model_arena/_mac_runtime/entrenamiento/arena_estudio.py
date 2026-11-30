@@ -13,7 +13,7 @@ import polars as pl
 import torch
 from model_arena.disk import check_space, DiskSpaceError
 from model_arena.hpo_resume import enqueue_interrupted
-from model_arena.pruning import make_pruner, report_epoch, trial_records, enqueue_encoder_schedule
+from model_arena.pruning import optimize_complete, make_pruner, report_epoch, trial_records, enqueue_encoder_schedule
 from model_arena.loss_store import write_parquet
 from entrenar_curvas import (ROOT, read, write, spec_for, execute, sha, make_frame)
 from agentic_forecasting import Series
@@ -250,6 +250,10 @@ def run_study(run, config_path, device, *, stage="all"):
     dates = axis+calendar.after(axis[-1],spec.horizon)
     calendar.take(dates)
     folds = temporal_folds(len(axis), window=spec.window, horizon=spec.horizon, count=3, step=spec.horizon)
+    if (config['curvas'].get('run_spec') or {}).get('trials_per_model_input'):
+        if stage != 'tune':
+            raise ValueError('Use MacProject tune/select/fit for reserved F3')
+        folds = folds[:2]
     cfg=config['curvas'];candidates=[];score_frames=[];trials=[];trial_audit=[]
     (root/'predicciones').mkdir(exist_ok=True)
     for task in study_plan(cfg, spec.epochs):
@@ -359,7 +363,9 @@ def run_study(run, config_path, device, *, stage="all"):
                 'input':pl.String,'objective_value':pl.Float64,'last_intermediate_value':pl.Float64,
                 'pruned_fold':pl.String,'pruned_epoch':pl.Int64})
             write_parquet(audit,root/'hpo_trials.parquet')
-        if remaining>0:study.optimize(objective,n_trials=remaining,callbacks=[persist_sampler])
+        if (cfg.get("run_spec") or {}).get("trials_per_model_input"):
+            optimize_complete(study, objective, budget, persist_sampler)
+        elif remaining>0:study.optimize(objective,n_trials=remaining,callbacks=[persist_sampler])
         trial_audit.extend(trial_records(study,fixed_input))
         if not study.get_trials(states=(optuna.trial.TrialState.COMPLETE,)):
             raise ValueError('Sin candidato completo para '+study_key+'; revisa hpo_trials.parquet')

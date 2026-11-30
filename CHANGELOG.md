@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23
+
+Complete-trial quotas per model, input and objective. Pruned trials are replenished on resume. F1 and F2 select configurations and F3 evaluates the frozen assignments.
+
 ## 0.1.21
 
 The ADA training profile verifies CUDA for neural models and NVIDIA OpenCL for LightGBM before HPO and final fitting. Checkpoints record the backend for each component. This release also includes the linear MLP family and supports causal MAD and historical percentile bounds for the three-component forecasting task.

@@ -25,3 +25,4 @@ residuals:
     - 32
     - 64
     base_weight: 0.5
+trials_per_model_input: 6

@@ -1,8 +1,10 @@
 name: 08_linear_mlp
 approximation: true
 objectives:
-  saldo: 24
-  variacion: 24
+  saldo: 6
+  variacion: 6
 models:
 - model: linear_mlp
-  inputs: [X0]
+  inputs:
+  - X0
+trials_per_model_input: 6

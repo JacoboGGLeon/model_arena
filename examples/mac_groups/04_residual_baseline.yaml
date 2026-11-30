@@ -15,3 +15,4 @@ residuals:
     baseline: last
   variacion:
     baseline: zero
+trials_per_model_input: 6

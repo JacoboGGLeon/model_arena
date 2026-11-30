@@ -62,6 +62,14 @@ class RunSpec(Contract):
     models: list[GroupMember] = Field(min_length=1)
     objectives: dict[Identifier, PositiveInt] = Field(min_length=1)
     approximation: bool = False
+    trials_per_model_input: Literal[6, 12, 15, 20] | None = None
+
+    def with_trials_per_model_input(self, trials):
+        total = trials * sum(len(m.inputs) for m in self.models)
+        return type(self).model_validate({**self.model_dump(), "trials_per_model_input": trials,
+                                          "objectives": dict.fromkeys(self.objectives, total),
+                                          "adaptive_inputs": False})
+
     adaptive_inputs: bool = False
     sampler_startup: PositiveInt = 3
     residuals: dict[Identifier, ResidualSpec] = Field(default_factory=dict)
@@ -77,6 +85,11 @@ class RunSpec(Contract):
             raise ValueError("A group must declare each model once")
         if self.residuals and set(self.residuals) != set(self.objectives):
             raise ValueError("Declare one baseline per objective when using residuals")
+        if self.trials_per_model_input is not None:
+            expected = self.trials_per_model_input * sum(len(m.inputs) for m in self.models)
+            if self.adaptive_inputs or any(n != expected for n in self.objectives.values()):
+                raise ValueError("Inconsistent per-model/input budget")
+            return self
         for objective, budget in self.objectives.items():
             per_model, remainder = divmod(budget, len(self.models))
             if remainder or any(per_model == 0 or (per_model < len(model.inputs) if self.adaptive_inputs else per_model % len(model.inputs)) for model in self.models):
@@ -87,6 +100,8 @@ class RunSpec(Contract):
         """Compile a profile into the legacy execution plan without sharing run outputs."""
         models = {member.model: member.inputs for member in self.models}
         reference_budget = next(iter(self.objectives.values())) // len(models)
+        if self.trials_per_model_input:
+            reference_budget = self.trials_per_model_input
         return {
             **base,
             "approximation": self.approximation,
@@ -98,6 +113,6 @@ class RunSpec(Contract):
             "family_inputs": models,
             "objective_budgets": self.objectives,
             "model_options": {member.model: member.options for member in self.models},
-            "input_search": ({"mode": "family_objective", "startup_trials_per_input": 1, "tpe_startup_trials": self.sampler_startup} if self.adaptive_inputs else {"mode": "balanced", "tpe_startup_trials": self.sampler_startup}),
+            "input_search": ({"mode":"per_input","tpe_startup_trials":self.sampler_startup} if self.trials_per_model_input else {"mode": "family_objective", "startup_trials_per_input": 1, "tpe_startup_trials": self.sampler_startup} if self.adaptive_inputs else {"mode": "balanced", "tpe_startup_trials": self.sampler_startup}),
             "run_spec": self.model_dump(mode="json"),
         }

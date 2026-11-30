@@ -2,7 +2,9 @@
 
 Explicit forecasting competition and observable learning histories.
 
-Version **0.1.21**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.21"`.
+[Guía ADA y presupuestos de HPO](LEEME.md)
+
+Version **0.1.23**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.23"`.
 Source: https://github.com/JacoboGGLeon/model_arena · PyPI: https://pypi.org/project/model-arena-sdk/.
 
 The import remains `model_arena`. Default dependencies cover training, AWS publication and Observatory; no extras are required for the ADA workflow. This release includes a generic forecasting core and a MAC migration adapter. Previous releases exercised the storage profile end-to-end in ADA, including S3/Athena publication. The MAD profile is tested locally with synthetic data.
@@ -30,7 +32,7 @@ publication = arena.publish(release, destination='publications')
 The default installation includes the complete forecasting and monitoring runtime. In ADA, retain the corporate pip/Artifactory configuration. Do not print `pip config list` or embed tokens in notebooks.
 
 ```bash
-python -m pip install "model-arena-sdk==0.1.21"
+python -m pip install "model-arena-sdk==0.1.23"
 ```
 
 In ADA, keep the existing Artifactory indexes and approved CUDA-compatible PyTorch installation. No package index or CUDA build is forced by the SDK. Default installation includes PyTorch and the dashboard dependencies; imports remain lazy and reading results does not initialize CUDA. Existing extras remain available for compatibility.

@@ -216,7 +216,7 @@ def render_app(config,athena):
   metric=b.selectbox('Métrica',view['metrics'])
   fold=c.selectbox('Evaluación',['F1–F3','F1','F2','F3'])
   mode=st.radio('Resultado mostrado',['Mejor por input','Winner operativo'],horizontal=True)
-  st.caption('F1–F3 participaron en selección. Los filtros consultan las asignaciones operativas publicadas.')
+  st.caption('El protocolo de la publicación indica los folds de selección. Los filtros consultan las asignaciones operativas publicadas.')
   raw=data(repo.metrics(filters,None if fold=='F1–F3' else fold))
   if raw.empty:st.info('No hay métricas evaluadas para esta población. Las asignaciones zero-shot no implican evaluación individual de todos los candidatos.');return
   if currency=='Todas':
@@ -262,7 +262,7 @@ def render_app(config,athena):
      daily=data(repo.daily(account))
      st.dataframe(daily[daily.target.isin(objectives)],hide_index=True,use_container_width=True)
   st.subheader('Modelo y entrenamiento')
-  st.caption('Curvas reales por época: entrenamiento fijo y validación temporal. Total, budget y cuenta usan las evaluaciones registradas; F1–F3 participaron en selección, no son Test independiente.')
+  st.caption('Curvas reales por época: entrenamiento fijo y validación temporal. Total, budget y cuenta usan las evaluaciones registradas; consulta el protocolo de la publicación para identificar el tramo reservado.')
   scope=st.radio('Ámbito de las loss',['Total','Budget','Cuenta'],horizontal=True)
   if scope=='Budget':
    selected_budget=st.selectbox('Budget de las loss',list(range(1,11)))
@@ -307,7 +307,7 @@ def render_app(config,athena):
       counts=audit.groupby(['input','encoder_kind','state']).size().reset_index(name='trials')
       st.plotly_chart(px.bar(counts,x='input',y='trials',color='state',barmode='stack',labels={'input':'Input','trials':'Intentos','state':'Estado'}),use_container_width=True)
       st.dataframe(audit,hide_index=True,use_container_width=True)
-      st.caption('PRUNED conserva las loss parciales y parámetros; sólo COMPLETE compite por ganador con F1–F3 completos. La última loss intermedia no es el score final.')
+      st.caption('PRUNED conserva las loss parciales y parámetros; sólo COMPLETE compite por ganador con sus folds de búsqueda completos. La última loss intermedia no es el score final.')
     except Exception as exc:st.warning('No se pudo leer el registro de HPO de esta publicación: '+str(exc))
 
  else:

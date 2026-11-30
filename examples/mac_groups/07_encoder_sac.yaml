@@ -1,24 +1,48 @@
 name: 07_encoder_sac
 approximation: true
 objectives:
-  saldo: 24
-  variacion: 24
-adaptive_inputs: true
+  saldo: 96
+  variacion: 96
 sampler_startup: 4
 models:
-  - model: encoder_sac
-    inputs: [X0, X1, X2, X3]
-    options:
-      temperature_range: [0.005, 0.5]
-  - model: encoder_sac_future
-    inputs: [X0, X1, X2, X3]
-    options:
-      temperature_range: [0.005, 0.5]
-  - model: encoder_sac_replay
-    inputs: [X0, X1, X2, X3]
-    options:
-      temperature_range: [0.005, 0.5]
-  - model: encoder_sac_future_replay
-    inputs: [X0, X1, X2, X3]
-    options:
-      temperature_range: [0.005, 0.5]
+- model: encoder_sac
+  inputs:
+  - X0
+  - X1
+  - X2
+  - X3
+  options:
+    temperature_range:
+    - 0.005
+    - 0.5
+- model: encoder_sac_future
+  inputs:
+  - X0
+  - X1
+  - X2
+  - X3
+  options:
+    temperature_range:
+    - 0.005
+    - 0.5
+- model: encoder_sac_replay
+  inputs:
+  - X0
+  - X1
+  - X2
+  - X3
+  options:
+    temperature_range:
+    - 0.005
+    - 0.5
+- model: encoder_sac_future_replay
+  inputs:
+  - X0
+  - X1
+  - X2
+  - X3
+  options:
+    temperature_range:
+    - 0.005
+    - 0.5
+trials_per_model_input: 6

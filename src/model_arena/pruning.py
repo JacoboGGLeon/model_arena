@@ -101,3 +101,14 @@ def trial_records(study, inp):
             parameters_json=json.dumps({**trial.params,"family":attrs.get("family","encoder_decoder"),"target":attrs.get("target")}, sort_keys=True),
         ))
     return records
+
+
+def optimize_complete(study, objective, quota, callback):
+    """Fill a persisted, serial MAC study with complete evaluations."""
+    complete = optuna.trial.TrialState.COMPLETE
+    while True:
+        count = len(study.get_trials(deepcopy=False, states=(complete,)))
+        if count >= quota:
+            return
+        print(f"HPO {study.study_name} · completos {count}/{quota}", flush=True)
+        study.optimize(objective, n_trials=quota-count, callbacks=[callback])

@@ -36,6 +36,7 @@ def execute(project, stage, requested=None):
         if read(project / "project.json").get("gpu_training_protocol") != 1:
             raise ValueError("Crea una corrida nueva para entrenar con verificación de GPU.")
         print("GPU de entrenamiento verificada ·", verify_training_gpu(cfg["curvas"].get("families", {})), flush=True)
+    reserved_f3 = (cfg["curvas"].get("run_spec") or {}).get("trials_per_model_input") is not None
     run = project / "run"
     run.mkdir(exist_ok=True)
     if stage == "prepare":
@@ -68,7 +69,7 @@ def execute(project, stage, requested=None):
         catalog = {item.id: item for item in candidates}
         if stage == "select":
             chosen = assignments(
-                pl.read_parquet(root / ("selection_scores.parquet" if cfg["curvas"].get("hpo_fraction", 1) < 1 else "scores.parquet")), inventory, candidates, ["F1", "F2", "F3"],
+                pl.read_parquet(root / ("selection_scores.parquet" if cfg["curvas"].get("hpo_fraction", 1) < 1 else "scores.parquet")), inventory, candidates, ["F1", "F2"] if reserved_f3 else ["F1", "F2", "F3"],
                 policy=cfg["curvas"].get("policies")
             )
             write_parquet(chosen, root / "winners_FUTURO.parquet")
@@ -150,6 +151,11 @@ def execute(project, stage, requested=None):
                 )
 
             if stage == "fit":
+                if reserved_f3:
+                    for key in sorted(set(chosen["candidate"])):
+                        worker.fit_saved(root, seen, dates, len(axis) - spec.horizon, spec,
+                                         catalog[key], "F3", torch.device(device), calendar, cfg["curvas"])
+                    infer("F3", len(axis) - spec.horizon)
                 for key in sorted(set(chosen["candidate"])):
                     worker.fit_saved(
                         root,
@@ -182,7 +188,7 @@ def execute(project, stage, requested=None):
                         muestra=dict(entrenadas=len(seen), atipicas_zero_shot=len(atypical)),
                         config=cfg,
                         training_history=str(history.relative_to(root)),
-                        protocol="F1-F3 selection evidence; fixed winner configuration per entity and target; no independent test",
+                        protocol="F1-F2 selection; F3 holdout" if reserved_f3 else "F1-F3 selection evidence; fixed winner configuration per entity and target; no independent test",
                     ),
                 )
                 from observatorio_athena.common import Config

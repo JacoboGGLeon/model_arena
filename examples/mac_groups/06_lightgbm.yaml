@@ -12,7 +12,7 @@ models:
   - X3
 tree_search:
   learning_rate:
-  - 0.01
+  - 0.03
   - 0.15
   num_leaves:
   - 15
@@ -28,3 +28,4 @@ tree_search:
   patience: 3
   threads: 4
   max_rows: 1000000
+trials_per_model_input: 6

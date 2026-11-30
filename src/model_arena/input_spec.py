@@ -55,6 +55,8 @@ def resolve_inputs(names, declared, calendar_features):
 def study_plan(curves, epochs, *, folds=3):
     from .profiles.forecasters import model_definitions
 
+    if (curves.get("run_spec") or {}).get("trials_per_model_input"):
+        folds = 2
     definitions_by_model = model_definitions()
 
     search = InputSearchSpec.model_validate(curves.get("input_search", {}))
