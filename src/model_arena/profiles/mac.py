@@ -27,7 +27,7 @@ class MacProject:
 
     @classmethod
     def create(
-        cls, path, *, training_config, publication_config, calendar_path=None, calendar=None, device="cuda", run_spec=None
+        cls, path, *, training_config, publication_config, calendar_path=None, calendar=None, device="cuda", run_spec=None, hpo_fraction=1.0
     ):
         path = Path(path).expanduser().resolve()
         if path.exists():
@@ -43,6 +43,9 @@ class MacProject:
             if not isinstance(run_spec, RunSpec):
                 run_spec = RunSpec.from_yaml(run_spec)
             training["curvas"] = run_spec.curves(training["curvas"])
+        if not 0 < hpo_fraction <= 1:
+            raise ValueError("hpo_fraction must be in (0, 1]")
+        training["curvas"]["hpo_fraction"] = hpo_fraction
         objectives = training['curvas'].get('objectives', ['saldo','variacion'])
         if set(objectives) != {'saldo', 'variacion'} or len(objectives) != 2:
             raise ValueError('Declare objectives=[saldo, variacion] for independent MAC studies')
@@ -158,7 +161,7 @@ class MacProject:
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def _stage(self, stage):
+    def _stage(self, stage, *args):
         with self.exclusive():
             self.verify()
             check_space(self.path, stage=stage)
@@ -167,7 +170,7 @@ class MacProject:
             source = str(Path(__file__).resolve().parents[2])
             env["PYTHONPATH"] = os.pathsep.join([source, env.get("PYTHONPATH", "")])
             subprocess.run(
-                [sys.executable, "-u", "-m", "model_arena.profiles.mac_worker", str(self.path), stage],
+                [sys.executable, "-u", "-m", "model_arena.profiles.mac_worker", str(self.path), stage, *args],
                 check=True,
                 env=env,
             )
@@ -194,8 +197,8 @@ class MacProject:
             final_epochs=training["curvas"].get("final_epochs", 75),
         )
 
-    def prepare(self):
-        return self._stage("prepare")
+    def prepare(self, preparation_id=None):
+        return self._stage("prepare", *([preparation_id] if preparation_id else []))
 
     def tune(self):
         return self._stage("tune")
