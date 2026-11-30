@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.16
+
+Validate matched observations, origins, scale, inventory and component coverage before scoring. Compare HPO candidates on their common sample and use full finalist predictions for operational CV.
+
+## 0.1.15
+
+Configurable HPO sampling by budget and full-population finalist evaluation.
+
+## 0.1.14
+
+- Share verified MAC source data, population and daily MAD labels across family runs. Persist stage timings and reuse verified future forecasts during postprocessing. The SAC example evaluates four variants with 24 trials per target.
+
 ## 0.1.13
 
 - Explain Athena operations, frozen history, trial results, six component assignments and zero-shot provenance in the ADA notebook. Report raw crossing rates and magnitudes by objective and currency, and distinguish local deliveries from publication.
