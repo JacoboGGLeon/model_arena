@@ -90,18 +90,36 @@ def read_prediction(path,inventory,targets=('saldo','variacion'),*,mad=False):
  def family(method,prefix):
   f=frame.filter(pl.col('method')==method)
   if f.select(*keys,'component').is_duplicated().any():raise ValueError('Cuantiles duplicados: '+str(path))
+  required={'Q2.5','Q50','Q97.5'}
+  if set(f['component'].unique())!=required:
+   raise ValueError(f'{path}: componentes inesperados o ausentes en {method}')
+  incomplete=f.group_by(keys).len().filter(pl.col('len')!=len(required))
+  if incomplete.height:
+   raise ValueError(f'{path}: {incomplete.height} trayectorias incompletas en {method}: {incomplete.head(1).to_dicts()}')
   w=f.pivot(on='component',index=keys,values='forecast')
   if not {'Q2.5','Q50','Q97.5'}<=set(w.columns):raise ValueError('Cuantiles incompletos: '+str(path))
   w=w.rename({'Q2.5':prefix+'_q025','Q50':prefix+'_q50','Q97.5':prefix+'_q975'})
   info=f.filter(pl.col('component')=='Q50').select(*keys,'observed','scale','origin','input',*[c for c in ['candidate_model'] if c in f.columns])
   if prefix=='model':
    info=info.with_columns(pl.col('candidate_model').alias('candidate') if 'candidate_model' in info.columns else pl.lit(method).alias('candidate')).drop('candidate_model',strict=False)
-  else:info=info.select(*keys)
+  else:
+   info=info.select(*keys,*[pl.col(c).alias('baseline_'+c) for c in ('origin','observed','scale')])
   return w.join(info,on=keys,validate='1:1')
  model=family(methods[0],'model');base=family('Persistencia','baseline')
  if model.height!=base.height:raise ValueError('Baseline y modelo tienen distinta población: '+str(path))
  paired=model.join(base,on=keys,validate='1:1')
  if paired.height!=model.height:raise ValueError('Baseline y modelo no están emparejados: '+str(path))
+ for c in ('origin','observed','scale'):
+  mismatch=paired.filter(~pl.col(c).eq_missing(pl.col('baseline_'+c)))
+  if mismatch.height:
+   raise ValueError(f'{path}: {c} difiere entre modelo y Persistencia en {mismatch.height} filas: {mismatch.select(keys).head(1).to_dicts()}')
+ paired=paired.drop('baseline_origin','baseline_observed','baseline_scale')
+ missing=paired.select('account_id').unique().join(inventory.select('account_id'),on='account_id',how='anti')
+ if missing.height:
+  raise ValueError(f'{path}: {missing.height} cuentas fuera del inventario: {missing.head(3).to_dicts()}')
+ missing_truth=paired.filter(pl.col('fold').is_in(['F1','F2','F3']) & ~pl.col('observed').is_finite().fill_null(False))
+ if missing_truth.height:
+  raise ValueError(f'{path}: {missing_truth.height} observaciones históricas ausentes o no finitas: {missing_truth.select(keys).head(1).to_dicts()}')
  numbers=['scale','model_q025','model_q50','model_q975','baseline_q025','baseline_q50','baseline_q975']
  if paired.filter(~pl.all_horizontal(pl.col(c).is_not_null() & pl.col(c).is_finite() for c in numbers)).height:raise ValueError('Predicción no finita')
  invalid=pl.col('scale')<=0
@@ -149,11 +167,11 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  source=run/'source/engine1.parquet';definitions=json.loads((root/'candidatos.json').read_text())
  calendar_manifest=run.parent/'calendar/provenance.json'
  calendar_provenance=json.loads(calendar_manifest.read_text()) if calendar_manifest.is_file() else None
- paths=[*([calendar_manifest] if calendar_manifest.is_file() else []),*detail_files(root/'loss_entities'),source,root/'resultados_x0.json',root/'inventory.parquet',root/'candidatos.json',*sorted((root/'predicciones').glob('*.parquet')),*sorted(root.glob('winners_*.parquet'))]
+ paths=[*([calendar_manifest] if calendar_manifest.is_file() else []),*detail_files(root/'loss_entities'),*sorted((root/'predicciones_finalistas').glob('*.parquet')),source,root/'resultados_x0.json',root/'inventory.parquet',root/'candidatos.json',*sorted((root/'predicciones').glob('*.parquet')),*sorted(root.glob('winners_*.parquet'))]
  if training_path:paths.append(Path(training_path).resolve())
  raw_roots=list(dict.fromkeys([p for p in [run/'engine2',run/'engine3',root/'engine2',root/'engine3',*[Path(p).expanduser().resolve() for p in delivery_dirs]] if p.is_dir()]))
  raw_files=[(i,p,base) for i,base in enumerate(raw_roots) for p in sorted(base.rglob('*')) if p.is_file()]
- mac3_metadata=[p for pattern in ('inventory.parquet','scores.parquet','candidatos.json','resultados_x0.json','winners_*.parquet','identidad.json','hpo_trials.parquet') for p in sorted(root.glob(pattern))]
+ mac3_metadata=[p for pattern in ('inventory.parquet','scores.parquet','selection_scores.parquet','hpo_sample.parquet','candidatos.json','resultados_x0.json','winners_*.parquet','identidad.json','hpo_trials.parquet') for p in sorted(root.glob(pattern))]
  raw_files.extend((len(raw_roots),p,root) for p in mac3_metadata)
  paths.extend(p for _,p,_ in raw_files)
  signature=source_signature(paths)
@@ -231,6 +249,7 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  for index,d in enumerate(definitions):
   progress(f"Métricas pareadas {index+1}/{len(definitions)} · {d['id']}")
   candidate_paths=sorted((root/'predicciones').glob(d['id']+'_F[123].parquet'))
+
   if len(candidate_paths)!=3:raise ValueError('Faltan folds completos de '+d['id'])
   for path in candidate_paths:
    paired=read_prediction(path,inventory,targets=(d['target'],) if d.get('target') else ('saldo','variacion'),mad=mad)
@@ -241,6 +260,17 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
    if population_key in population_hashes and population_hashes[population_key]!=digest:raise ValueError('Candidatos con distinta población u observados en '+fold)
    population_hashes[population_key]=digest
    rows=metric_rows(paired,d['id'],'Modeling');writer.write('metrics',rows)
+   full_path=root/'predicciones_finalistas'/path.name
+   if full_path.is_file():
+    full=read_prediction(full_path,inventory,targets=(d['target'],) if d.get('target') else ('saldo','variacion'),mad=mad)
+    keys=['account_id','currency','date','target','fold','origin','observed']
+    if paired.select(keys).join(full.select(keys),on=keys,how='anti').height:
+     raise ValueError(f'{full_path}: cambió el origen, la población o el observado de la muestra HPO')
+    full_digest=hashlib.sha256(full.select(keys).sort(keys).write_csv().encode()).hexdigest()
+    full_key='finalistas:'+population_key
+    if population_hashes.setdefault(full_key,full_digest)!=full_digest:
+     raise ValueError(f'{full_path}: finalistas con distinta población u observados')
+    rows=metric_rows(full,d['id'],'Modeling')
    for r in rows:
     if r['role']!='Modeling':continue
     key=(r['comparison_id'],r['account_id'],r['target']);stats=cv.setdefault(key,dict(n=0,mape_n=0,ae_sum=0.,se_sum=0.,smape_sum=0.,mape_sum=0.))
