@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import json
 import pickle
+from model_arena.timing import timed
 import numpy as np
 import optuna
 import polars as pl
@@ -27,6 +28,9 @@ from observatorio_cuentas.calendar import read_calendar
 
 
 def population(run, config, spec):
+    if (run/"preparation.json").exists():
+        from model_arena.prepared import shared_population
+        return shared_population(run, Series)
     axis = read(run/'source/operational_axis.json')['dates']
     axis = axis[-config['observations']:] if config.get('observations') else axis
     initial = len(axis)-3*spec.horizon
@@ -99,6 +103,7 @@ def loss_rows(frame, candidate, inventory):
             pl.lit(getattr(candidate,'family','encoder_decoder')).alias('family')))
 
 
+@timed("history_write")
 def persist_history(root, candidate, fold, rows):
     frame = pl.DataFrame([dict(candidate=candidate,fold=fold,**row) for row in rows],
         schema_overrides={name:pl.Float64 for name in ["validation_loss","fixed_train_saldo",
@@ -145,10 +150,13 @@ def fit_saved(root, seen, dates, end, spec, candidate, fold, device, calendar, c
         history = saved.get('training_history')
         if not history:
             raise ValueError('El checkpoint no contiene curvas de pérdida; usa una corrida de esta entrega')
-        persist_history(root, candidate.id, fold, history)
+        if not (root/"loss"/f"{candidate.id}_{fold}.parquet").exists():
+            persist_history(root, candidate.id, fold, history)
         return model
     check_space(root, stage=f"ajuste {candidate.id} {fold}")
     known = [Series(s.id,dates,s.values[:end],s.currency,s.budget,s.cohort) for s in seen]
+    for src, dst in zip(seen, known):
+        dst.mad_labels = getattr(src, "mad_labels", None)
     history = []
     def on_epoch(row):
         history.append(row)
@@ -183,8 +191,8 @@ def emit(model, series, dates, end, spec, candidate, fold, device, calendar):
         if observed is not None:observed = observed[...,index:index+1]
     frame = make_frame(forecast,baseline,observed,series,dates[end:end+spec.horizon],candidate,fold,dates[end-1],scales)
     if getattr(candidate, "approximation", False) and observed is not None:
-        from model_arena.approximation import references
-        labels = np.stack([references(s.values,end,spec.horizon,target=candidate.target,
+        from model_arena.approximation import series_references
+        labels = np.stack([series_references(s,end,spec.horizon,target=candidate.target,
                           window=candidate.interval["window"],multiplier=candidate.interval["multiplier"])
                           for s in series]).ravel()
         frame = frame.with_columns(pl.Series("reference_value", np.tile(labels, 2)))
@@ -203,7 +211,8 @@ def run_study(run, config_path, device, *, stage="all"):
     if (root/'identidad.json').exists() and read(root/'identidad.json')!=identity:
         raise ValueError('Usa una corrida nueva, cambió configuración o código')
     write(root/'identidad.json',identity)
-    execute(run,config_path,'ingesta',str(device))
+    if not (run/'preparation.json').exists():
+        execute(run,config_path,'ingesta',str(device))
     axis, seen, atypical, inventory = population(run,config,spec)
     write_parquet(inventory,root/'inventory.parquet')
     calendar = read_calendar(ROOT/'data/calendar_authoritative.csv')

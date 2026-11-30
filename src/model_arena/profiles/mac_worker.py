@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from .._version import __version__
 
 
-def execute(project, stage):
+def execute(project, stage, requested=None):
     project = Path(project).resolve()
     runtime = project / "runtime"
     training = runtime / "entrenamiento"
@@ -29,20 +29,36 @@ def execute(project, stage):
     config_path = project / "training.json"
     cfg = read(config_path)
     device = json.loads((project / "project.json").read_text())["device"]
-    if device == "cuda" and not torch.cuda.is_available():
+    if stage in ("tune", "fit", "predict", "postprocess") and device == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA requested but unavailable")
     run = project / "run"
     run.mkdir(exist_ok=True)
     if stage == "prepare":
-        worker.execute(run, config_path, "ingesta", device)
+        if requested or (run / "preparation.json").exists():
+            from model_arena.prepared import prepare
+            prepare(project, cfg, worker, spec_for(cfg), config_path, device, requested or "new")
+        else:
+            worker.execute(run, config_path, "ingesta", device)
     elif stage == "tune":
+        if (run/"attaching.json").exists():
+            raise ValueError("Finish attaching the preparation before training")
         worker.run_study(run, config_path, device, stage="tune")
+    elif stage == "publish":
+        from observatorio_athena.aws import Publisher
+        from observatorio_athena.common import Config
+
+        Publisher(Config.read(project / "publication.json")).publish(project / "release")
     else:
         spec = spec_for(cfg)
-        axis, seen, atypical, inventory = worker.population(run, cfg, spec)
+        if stage == "select" and (run / "preparation.json").exists():
+            key = read(run / "preparation.json")["id"]
+            inventory = pl.read_parquet(project.parent/"preparations"/key/"inventory.parquet")
+        else:
+            axis, seen, atypical, inventory = worker.population(run, cfg, spec)
         root = run / "curvas"
         calendar = read_calendar(training / "data/calendar_authoritative.csv")
-        dates = axis + calendar.after(axis[-1], spec.horizon)
+        if stage != "select":
+            dates = axis + calendar.after(axis[-1], spec.horizon)
         candidates = [SimpleNamespace(**item) for item in read(root / "candidatos.json")]
         catalog = {item.id: item for item in candidates}
         if stage == "select":
@@ -53,6 +69,25 @@ def execute(project, stage):
             write_parquet(chosen, root / "winners_FUTURO.parquet")
         elif stage in ("fit", "predict", "postprocess"):
             chosen = pl.read_parquet(root / "winners_FUTURO.parquet")
+
+            def future():
+                from model_arena.storage import digest
+                import hashlib
+                receipt = root / "future_inputs.json"
+                paths = [root / "winners_FUTURO.parquet", config_path, project / "project.json"]
+                paths += [root / "modelos" / f"{k}_FUTURO.pt" for k in sorted(set(chosen["candidate"]))]
+                identity = {p.name: digest(p) for p in paths}
+                identity["source"] = digest(run / "source/engine1.parquet")
+                identity["axis"] = hashlib.sha256(json.dumps(dates,default=str).encode()).hexdigest()
+                output = root / "predicciones/Winner_FUTURO.parquet"
+                if receipt.exists() and output.exists():
+                    saved = read(receipt)
+                    if saved["inputs"] == identity and digest(output) == saved["output"]:
+                        print("FUTURO reutilizado · entradas y pronóstico verificados", flush=True)
+                        return saved["record"]
+                record = infer("FUTURO", len(axis))
+                write_json(receipt, {"inputs":identity, "output":digest(output), "record":record})
+                return record
 
             def infer(fold, end):
                 pieces = []
@@ -124,10 +159,10 @@ def execute(project, stage):
                         cfg["curvas"],
                     )
             elif stage == "predict":
-                infer("FUTURO", len(axis))
+                future()
             else:
                 records = [infer(f"F{i + 1}", len(axis) - (3 - i) * spec.horizon) for i in range(3)]
-                future = infer("FUTURO", len(axis))
+                future_record = future()
                 history = worker.combine_history(root)
                 write(
                     root / "resultados_x0.json",
@@ -138,7 +173,7 @@ def execute(project, stage):
                         run_label=project.name if cfg["curvas"].get("run_spec") else run.name,
                         horizonte=spec.horizon,
                         ajustes=records,
-                        futuro=future,
+                        futuro=future_record,
                         muestra=dict(entrenadas=len(seen), atipicas_zero_shot=len(atypical)),
                         config=cfg,
                         training_history=str(history.relative_to(root)),
@@ -159,15 +194,27 @@ def execute(project, stage):
                         delivery_dirs=[root / "modelos", project / "calendar"],
                         training_path=history,
                     )
-        elif stage == "publish":
-            from observatorio_athena.aws import Publisher
-            from observatorio_athena.common import Config
-
-            Publisher(Config.read(project / "publication.json")).publish(project / "release")
         else:
             raise ValueError("Unknown MAC stage: " + stage)
     write_json(project / "status.json", {"status": stage.upper() + "_COMPLETE"})
 
 
 if __name__ == "__main__":
-    execute(sys.argv[1], sys.argv[2])
+    import time
+    from model_arena.storage import write_json
+    started = time.monotonic()
+    project = Path(sys.argv[1])
+    queries = project / "run/source/queries"
+    def scan_stats():
+        return {p.name: json.loads(p.read_text()) for p in queries.glob("*_result.json")}
+    before = scan_stats() if sys.argv[2] == "prepare" else {}
+    execute(*sys.argv[1:])
+    seconds = time.monotonic() - started
+    from model_arena import timing
+    reused = (project/"run/receipts/ingesta.json").exists() and len(sys.argv)>3 and sys.argv[3]!="new"
+    results = [v for k,v in scan_stats().items() if v != before.get(k)] if sys.argv[2]=="prepare" and not reused else []
+    write_json(project / "run/timings" / (sys.argv[2]+".json"),
+               {"seconds": seconds, "host_seconds_inclusive":dict(timing.seconds), "calls":dict(timing.calls),
+                "athena_bytes_scanned":sum(r.get("statistics",{}).get("DataScannedInBytes",0) for r in results),
+                "local_logical_bytes":sum(p.stat().st_size for p in project.rglob("*") if p.is_file())})
+    print(f"{sys.argv[2]} · {seconds:.1f} s", flush=True)

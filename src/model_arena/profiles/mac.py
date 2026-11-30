@@ -158,7 +158,7 @@ class MacProject:
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def _stage(self, stage):
+    def _stage(self, stage, *args):
         with self.exclusive():
             self.verify()
             check_space(self.path, stage=stage)
@@ -167,7 +167,7 @@ class MacProject:
             source = str(Path(__file__).resolve().parents[2])
             env["PYTHONPATH"] = os.pathsep.join([source, env.get("PYTHONPATH", "")])
             subprocess.run(
-                [sys.executable, "-u", "-m", "model_arena.profiles.mac_worker", str(self.path), stage],
+                [sys.executable, "-u", "-m", "model_arena.profiles.mac_worker", str(self.path), stage, *args],
                 check=True,
                 env=env,
             )
@@ -194,8 +194,8 @@ class MacProject:
             final_epochs=training["curvas"].get("final_epochs", 75),
         )
 
-    def prepare(self):
-        return self._stage("prepare")
+    def prepare(self, preparation_id=None):
+        return self._stage("prepare", *([preparation_id] if preparation_id else []))
 
     def tune(self):
         return self._stage("tune")

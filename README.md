@@ -2,7 +2,7 @@
 
 Explicit forecasting competition and observable learning histories.
 
-Version **0.1.13**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.13"`.
+Version **0.1.14**. Install the complete SDK with `python -m pip install "model-arena-sdk==0.1.14"`.
 Source: https://github.com/JacoboGGLeon/model_arena · PyPI: https://pypi.org/project/model-arena-sdk/.
 
 The import remains `model_arena`. Default dependencies cover training, AWS publication and Observatory; no extras are required for the ADA workflow. This release includes a generic forecasting core and a MAC migration adapter. Previous releases exercised the storage profile end-to-end in ADA, including S3/Athena publication. The MAD profile is tested locally with synthetic data.
@@ -30,7 +30,7 @@ publication = arena.publish(release, destination='publications')
 The default installation includes the complete forecasting and monitoring runtime. In ADA, retain the corporate pip/Artifactory configuration. Do not print `pip config list` or embed tokens in notebooks.
 
 ```bash
-python -m pip install "model-arena-sdk==0.1.13"
+python -m pip install "model-arena-sdk==0.1.14"
 ```
 
 In ADA, keep the existing Artifactory indexes and approved CUDA-compatible PyTorch installation. No package index or CUDA build is forced by the SDK. Default installation includes PyTorch and the dashboard dependencies; imports remain lazy and reading results does not initialize CUDA. Existing extras remain available for compatibility.
@@ -249,3 +249,5 @@ Scores are computed per account, target, component and fold as half MAE plus hal
 The SAC profile compares encoder_decoder and four combinations of future return and replay. Each family gets 24 trials per target across X0–X3. Optuna tunes temperature logarithmically from 0.005 to 0.5. Future transitions stay within each fold and advance one forecast horizon. Replay buffers are local to each fit. Three fits per trial/fold increase training work versus the point-only configuration.
 
 Athena preparation fingerprints the canonical rows by date, checks cached daily Parquet shards shared within the workspace, and exports missing or changed days. The cache includes source-load provenance, FX and classifications. A change in provenance can trigger refresh even when the balance is identical. Engine 1 is read-only. A fresh ADA run records its own immutable prepared input and dates.
+
+Use project.prepare(preparation_id="new") to freeze a shared MAC preparation. Pass its ID to another project under the same parent directory to use the same source, eligible population and folds.

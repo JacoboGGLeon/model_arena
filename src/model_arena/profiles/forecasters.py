@@ -32,7 +32,7 @@ class TorchDefinition:
             raise ValueError("Residual profiles require an encoder–decoder")
         if self.encoder_search:
             quota = study.get("startup_trials_per_input", study["trials"])
-            if quota < len(curves.get("encoder_kinds", ["tft_compact"])):
+            if not spec.adaptive_inputs and quota < len(curves.get("encoder_kinds", ["tft_compact"])):
                 raise ValueError("Each input needs enough trials to cover all encoders")
         if spec.residuals and curves.get("interval", {}).get("method") != "mad":
             raise ValueError("Residual profiles require a point forecast")
