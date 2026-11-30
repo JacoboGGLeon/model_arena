@@ -201,7 +201,18 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
         assert len(plan["studies"]) == 4
         assert plan["candidate_configurations"] == 20
         assert plan["hpo_fits"] == 60
-    project.prepare().tune()
+    if calendar_kind == "group_approx":
+        project.prepare(preparation_id="new")
+        key = json.loads((project.path / "run/preparation.json").read_text())["id"]
+        second = MacProject.create(tmp_path / "reuse", training_config=tmp_path / "training.json",
+                                   publication_config=tmp_path / "publication.json", **calendar_kwargs,
+                                   device="cpu", run_spec=group)
+        second.prepare(preparation_id=key)
+        assert (second.path/"run/source/engine1.parquet").samefile(project.path/"run/source/engine1.parquet")
+        project = second
+    else:
+        project.prepare()
+    project.tune()
     import polars as pl
 
     audit_path = project.path / "run/curvas/hpo_trials.parquet"
@@ -272,7 +283,9 @@ def test_mac_lifecycle_preserves_outputs_and_frozen_inference(tmp_path, monkeypa
             ((err.abs().mean()+err.pow(2).mean().sqrt())/2).alias("score"))
         assert comparison["score"].is_finite().all()
         comparison.write_parquet(tmp_path/"held_out_scores.parquet")
+    future_written = predictions.stat().st_mtime_ns
     project.postprocess()
+    assert predictions.stat().st_mtime_ns == future_written
     assert before == {str(p): digest(p) for p in weights}
     manifest = json.loads((project.path / "release/publication.json").read_text())
     if calendar_kind == "mad":
