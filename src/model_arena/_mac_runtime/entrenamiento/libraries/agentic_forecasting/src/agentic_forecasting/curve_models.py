@@ -106,7 +106,7 @@ def make_batch(series, refs, spec, candidate, device, calendar, observed):
         if anchor_native is not None:anchor_native = anchor_native[..., index:index+1, :]
     if observed and hasattr(candidate, "label_index"):
         labels = [series_references(series[i], origin, spec.horizon, target=candidate.target,
-                             window=candidate.interval["window"], multiplier=candidate.interval["multiplier"])
+                             window=candidate.interval["window"], multiplier=candidate.interval["multiplier"], method=candidate.interval["method"])
                   [:, candidate.label_index] for i, origin in refs]
         truth = torch.as_tensor(np.stack(labels), dtype=torch.float32, device=device).unsqueeze(-1)
         truth = truth / features["scales"][:, None, :]
@@ -224,6 +224,12 @@ def predict_curves(model, series, end, spec, candidate, device, calendar):
     baseline = np.zeros_like(values[..., :1])
     if candidate.target == "saldo":
         baseline[:, :, 0, 0] = history[:, -1, None]
+    if getattr(candidate, "approximation", False) and interval["method"] == "percentiles":
+        idx = TARGETS.index(candidate.target)
+        prior = np.stack([s.values[end-interval["window"]:end,idx] for s in series])
+        lo, hi = np.quantile(prior, [.025,.975], axis=1)
+        bounds = np.broadcast_to(lo[:, None, None, None], baseline.shape), np.broadcast_to(hi[:, None, None, None], baseline.shape)
+        return values, np.concatenate((bounds[0],baseline,bounds[1]),axis=-1)
     arguments = dict(target=candidate.target, window=interval['window'], multiplier=interval['multiplier'])
     baseline = mad_envelopes(baseline, history, **arguments)
     if getattr(candidate, "approximation", False):

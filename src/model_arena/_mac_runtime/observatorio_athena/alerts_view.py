@@ -35,7 +35,7 @@ def visible_frames(history, daily, events, stage, context):
 
 def alert_figure(history, daily, events, families, bands, *, scale='Comprimida · admite negativos', detail=False, mad=False):
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[.43, .43, .14],
-                        vertical_spacing=.065, subplot_titles=['Saldo', 'Variación', 'Timeline'])
+                        vertical_spacing=.065, subplot_titles=['Saldo', 'Variación', 'Alertas por cierre'])
     for row, target in [(1, 'saldo'), (2, 'variacion')]:
         h = history[history.target == target].sort_values('date')
         d = daily[daily.target == target].sort_values('date')
@@ -55,16 +55,22 @@ def alert_figure(history, daily, events, families, bands, *, scale='Comprimida �
             else:
                 show_band = family in bands
             lower, upper = prefix+'_q025', prefix+'_q975'
+            if mad and family=='Observado':
+                lower,upper='ref_lower','ref_upper'
+                refs=d[d.fold.isin(FOLDS[:3])]
+                if lower in refs:
+                    frame=frame.merge(refs[['date',lower,upper]],on='date',how='left',validate='one_to_one')
             if show_band and lower in frame and upper in frame:
                 fill = 'rgba('+','.join(str(int(color[i:i+2],16)) for i in (1,3,5))+',.12)'
-                fig.add_trace(go.Scatter(x=frame.date,y=transform(frame[lower]),line={'width':0},showlegend=False,hoverinfo='skip',connectgaps=False),row=row,col=1)
-                fig.add_trace(go.Scatter(x=frame.date,y=transform(frame[upper]),line={'width':0},fill='tonexty',fillcolor=fill,showlegend=False,hoverinfo='skip',connectgaps=False),row=row,col=1)
+                fig.add_trace(go.Scatter(x=frame.date,y=transform(frame[lower]),legendgroup=family,line={'width':0},showlegend=False,hoverinfo='skip',connectgaps=False),row=row,col=1)
+                fig.add_trace(go.Scatter(x=frame.date,y=transform(frame[upper]),line={'width':0},fill='tonexty',fillcolor=fill,legendgroup=family,showlegend=False,hoverinfo='skip',connectgaps=False),row=row,col=1)
             curves = [(prefix+'_q50','Puntual' if mad and family!='Observado' else 'Q50')]
             if detail:
                 curves = [(lower,'Inferior' if mad and family!='Observado' else 'Q2.5'),
                           (prefix+'_q50','Puntual' if mad and family!='Observado' else 'Q50'),
                           (upper,'Superior' if mad and family!='Observado' else 'Q97.5')]
             if family == 'Observado':
+                curves=([(lower,'Inferior'),(upper,'Superior')] if detail else []) if mad else curves
                 curves.append(('observed','Real'))
             for column, label in curves:
                 if column not in frame or (family == 'Observado' and label != 'Real' and not detail):
@@ -96,7 +102,7 @@ def alert_figure(history, daily, events, families, bands, *, scale='Comprimida �
                     hovertemplate='%{x}<br>Sobregiro %{customdata:,.2f}<extra></extra>'),row=row,col=1)
             points=e[(e.has_alert == True) | (e.overdraft == True)]
             labels=points.reasons.fillna('')+' · '+points.severity.fillna('')
-            fig.add_trace(go.Scatter(x=points.date,y=[0]*len(points),mode='markers',name='Timeline · '+target,
+            fig.add_trace(go.Scatter(x=points.date,y=[2-row]*len(points),mode='markers',name='Timeline · '+target,
                 text=labels,marker={'color':[SEVERITY_COLORS.get(v,'#607d8b') if target=='saldo' else '#15202b' for v in points.severity],
                 'symbol':'circle' if target=='saldo' else 'circle-open','size':9 if target=='saldo' else 17},
                 hovertemplate='%{x}<br>'+target+' · %{text}<extra></extra>'),row=3,col=1)
@@ -106,16 +112,21 @@ def alert_figure(history, daily, events, families, bands, *, scale='Comprimida �
             fig.update_yaxes(range=[low-margin, high+margin],row=row,col=1)
         fig.update_yaxes(title_text='Importe ($)', tickprefix='$ ', row=row,col=1)
         if scale.startswith('Comprimida'):
-            ys=np.concatenate([np.asarray(t.y,dtype=float) for t in fig.data if t.yaxis==('y' if row==1 else 'y2') and t.y is not None]) if fig.data else np.array([0.])
+            parts=[np.asarray(t.y,dtype=float) for t in fig.data if t.yaxis==('y' if row==1 else 'y2') and t.y is not None]
+            ys=np.concatenate(parts) if parts else np.array([])
             ys=ys[np.isfinite(ys)]
             if len(ys):
                 ticks=np.linspace(min(ys.min(),0.),max(ys.max(),0.),7)
                 fig.update_yaxes(tickmode='array',tickvals=ticks,ticktext=['$ '+format(v,',.0f') for v in np.sinh(ticks)*amplitude],row=row,col=1)
     for fold, group in daily.groupby('fold'):
+        if fold=='FUTURO':
+            columns=[prefix+'_q50' for family,prefix in [('Modelo','model'),('Baseline','baseline')] if family in families and prefix+'_q50' in group]
+            if not columns or not group[columns].notna().any().any():
+                continue
         first=pd.to_datetime(group.date).min()
         fig.add_vline(x=first,line_dash='dot',line_color='#b4c4d3',row='all',col=1)
-        fig.add_annotation(x=first,y=1.04,xref='x',yref='paper',text=fold,showarrow=False)
-    fig.update_yaxes(range=[-1,1],showticklabels=False,showgrid=False,zeroline=True,row=3,col=1)
+        fig.add_annotation(x=first,y=1,xref='x',yref='paper',text=fold,showarrow=False,yanchor='top',xanchor='left',bgcolor='white')
+    fig.update_yaxes(range=[-.5,1.5],tickmode='array',tickvals=[0,1],ticktext=['Variación','Saldo'],showticklabels=True,showgrid=False,zeroline=True,row=3,col=1)
     fig.update_xaxes(title_text='Fecha',row=3,col=1)
     fig.update_xaxes(matches='x3',showspikes=True,spikemode='across',spikesnap='cursor',gridcolor='#eef2f6')
     fig.update_layout(template='plotly_white',height=720,hovermode='x unified',margin={'t':60,'l':80,'r':20,'b':95},
@@ -123,11 +134,12 @@ def alert_figure(history, daily, events, families, bands, *, scale='Comprimida �
     return fig
 
 
-def render_alerts(repo, data, paged, filters):
+def render_alerts(repo, data, paged, filters, *, has_reference=False, reference_method='mad'):
+    method_label='Percentiles históricos causales' if reference_method=='percentiles' else 'MAD causal'
     a,b,c = st.columns(3)
     origin=a.selectbox('Origen del pronóstico',['Winner','Baseline'])
     if repo.mac2_events:
-        st.caption('Motor de reglas: MAC 2 / Engine 3 · Intervalo: envolvente MAD.')
+        st.caption('MAC 2 / Engine 3 · '+method_label)
     block=b.selectbox('Tramo del conteo',['Todos','Tres folds',*FOLDS])
     objective=c.selectbox('Objetivo de la alerta',['Cualquiera de los dos','saldo','variacion','Ambos el mismo día'])
     a,b = st.columns(2)
@@ -181,6 +193,13 @@ def render_alerts(repo, data, paged, filters):
     account=st.selectbox('Cuenta de la página',accounts.account_id.tolist(),key='alerts_account')
     history=data(repo.history(account))
     daily=data(repo.daily(account))
+    if has_reference:
+        from .common import shard
+        scope=repo.where(['account_id='+literal(account),'segment='+literal(shard(account,repo.shards))])
+        reference=data('SELECT date,origin,fold,target,ref_lower,ref_point,ref_upper,reference_alert,winner_alert,baseline_alert FROM '+repo.table('fold_reference')+' WHERE '+scope)
+        daily=daily.merge(reference,on=['date','origin','fold','target'],how='left',validate='one_to_one')
+    elif repo.mac2_events:
+        st.info('Esta publicación carece de etiquetas por fold. Se muestra el real histórico.')
     # El tramo del gráfico es independiente del tramo utilizado por los conteos.
     event_args={**args,'fold':None,'account':account}
     events=data(repo.events(**event_args))
@@ -188,7 +207,7 @@ def render_alerts(repo, data, paged, filters):
     routing=daily[['target','fold','candidate','input']].drop_duplicates()
     final=routing[routing.fold=='FUTURO']
     if repo.mac2_events:
-        st.caption('MAC 2 · cada tramo muestra su envolvente MAD publicada. Los marcadores del saldo y la variación confirmados comparten la severidad del saldo que emite Engine 3.')
+        st.caption('MAC 2 · cada tramo muestra sus límites publicados. Los marcadores del saldo y la variación confirmados comparten la severidad del saldo que emite Engine 3.')
     elif final.empty:
         st.warning('No se publicó la asignación final de esta serie. No se mostrará una composición como ganador.')
         daily=daily.iloc[:0]
@@ -208,19 +227,39 @@ def render_alerts(repo, data, paged, filters):
     stage=a.selectbox('Tramo visible en la gráfica',['Todos','Tres folds','Historia previa',*FOLDS])
     context=int(b.number_input('Cierres de contexto anterior',min_value=0,max_value=501,value=20,step=5))
     a,b=st.columns(2)
-    preset=a.radio('Detalle',['Lectura rápida','Detalle 3 × 3'],horizontal=True)
-    scale=b.radio('Escala',['Lineal','Comprimida · admite negativos','Acercar al observado'],index=1)
-    families=st.pills('Familias visibles',['Baseline','Winner','Observado'],selection_mode='multi',default=['Observado','Winner'],key='c21_family_buttons')
-    families=['Modelo' if v=='Winner' else v for v in families]
+    preset=a.radio('Detalle',['Lectura rápida','Detalle 3 × 3'],index=1,horizontal=True)
+    scale=b.radio('Escala',['Lineal','Comprimida · admite negativos','Acercar al observado'],index=0)
+    series_view=st.radio('Curvas visibles',['Observado + Winner','Observado + Persistencia','Observado + Winner + Persistencia','Sólo observado','Sólo Winner','Sólo Persistencia'],horizontal=True)
+    families={'Observado + Winner':['Observado','Modelo'],'Observado + Persistencia':['Observado','Baseline'],
+              'Observado + Winner + Persistencia':['Observado','Modelo','Baseline'],'Sólo observado':['Observado'],
+              'Sólo Winner':['Modelo'],'Sólo Persistencia':['Baseline']}[series_view]
     bands=st.pills('Bandas de referencia' if repo.mac2_events else 'Bandas Q2.5–Q97.5',['Baseline','Winner','Observado'],selection_mode='multi',default=['Observado','Winner'],key='c21_band_buttons')
     bands=['Modelo' if v=='Winner' else v for v in bands]
     h,d,e=visible_frames(history,daily,events,stage,context)
-    st.caption('Alertamientos · '+origin+' · Las bandas observadas describen la historia anterior. Ambos ejes monetarios muestran $; la compresión cambia el espaciado, no los montos.' + ('' if repo.mac2_events else ' Winner usa sólo el candidato final por serie.'))
+    st.caption('Marcadores de alerta: '+origin+' · Curvas: '+series_view+' · Escala: '+scale)
+    for family,prefix in [('Modelo','model'),('Baseline','baseline')]:
+        if family in families and stage!='Historia previa' and not d[prefix+'_q50'].notna().any():
+            st.warning('Sin pronóstico publicado para '+family+' en el tramo seleccionado.')
     if h.empty and d.empty:
         st.info('Sin observaciones para el tramo seleccionado.')
         return
+    if has_reference:
+        st.caption('F1–F3 · Inferior y superior observados son las etiquetas del entrenamiento. Real es el puntual contable. FUTURO sólo muestra estimaciones.')
+        with st.expander('Diagnóstico por fold · '+method_label+', Winner y Persistencia'):
+            diagnostic=d[d.ref_point.notna()].sort_values(['fold','target','date']).copy()
+            for (fold,target),group in diagnostic.groupby(['fold','target']):
+                for model,col,alert in [('Winner','model','winner_alert'),('Persistencia','baseline','baseline_alert')]:
+                    active=group[alert].astype(bool)
+                    expected=group.reference_alert.astype(bool)
+                    extra=active & ~expected
+                    st.write(dict(fold=fold,objetivo=target,modelo=model,dias=len(group),
+                        alertas_compartidas=int((active & expected).sum()),solo_modelo=int(extra.sum()),
+                        solo_referencia=int((expected & ~active).sum()),episodios_solo_modelo=int((extra & ~extra.shift(fill_value=False)).sum()),
+                        **{'MAE_'+label:float((group[col+'_'+q]-group[ref]).abs().mean())
+                           for label,q,ref in [('inferior','q025','ref_lower'),('puntual','q50','ref_point'),('superior','q975','ref_upper')]}))
+            st.dataframe(diagnostic,hide_index=True,use_container_width=True)
     st.plotly_chart(alert_figure(h,d,e,families,bands,scale=scale,detail=preset=='Detalle 3 × 3',mad=repo.mac2_events),use_container_width=True)
-    st.caption('Timeline · Punto para saldo, aro para variación y ambos superpuestos cuando coinciden. El rombo morado marca sobregiro. Los marcadores se anclan al importe observado de su fecha.')
+    st.caption('Alertas por cierre · Saldo y variación tienen renglones separados. El rombo morado marca sobregiro. Los marcadores se anclan al importe observado de su fecha.')
     a,b=st.columns(2)
     for target,column in [('saldo',a),('variacion',b)]:
         observed=d[(d.target==target) & d.observed.notna()].sort_values('date')

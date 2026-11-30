@@ -49,7 +49,7 @@ class Replay:
 class EncoderSAC(TorchDefinition):
     def validate_study(self, study, curves, spec):
         super().validate_study(study, curves, spec)
-        if spec.residuals or curves.get("interval", {}).get("method") != "mad":
+        if spec.residuals or (not curves.get("approximation") and curves.get("interval", {}).get("method") != "mad"):
             raise ValueError("encoder_sac requires direct point forecasts with MAD intervals")
 
     def suggest(self, trial, config, search, *, window):

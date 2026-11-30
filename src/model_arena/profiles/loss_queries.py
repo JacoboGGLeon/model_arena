@@ -113,7 +113,7 @@ def figure(frame, highlight=None):
                 legends.add(split)
             fig.update_xaxes(title_text="Época" if row == 2 else None, row=row, col=col)
             if col == 1:
-                fig.update_yaxes(title_text="Pinball normalizado", row=row, col=col)
+                fig.update_yaxes(title_text="Pérdida registrada", row=row, col=col)
     fig.update_layout(
         height=690,
         template="plotly_white",

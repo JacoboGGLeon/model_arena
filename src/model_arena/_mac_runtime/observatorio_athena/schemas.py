@@ -12,6 +12,7 @@ SCHEMAS={
  'inventory':schema([(k,S) for k in ['account_id','currency','taxonomy','cohort','sign','candidate','selection_source']]+[('budget',I),('observations',I)]),
  'history':schema([(k,S) for k in ['account_id','currency','target','zscore_status']]+[('date',T)]+[(k,D) for k in ['observed','sigma_center','sigma_std','zscore','hist_q025','hist_q50','hist_q975']]+[('sigma_reference_n',I)]),
  'daily':schema([(k,S) for k in ['account_id','currency','target','fold','candidate','input','taxonomy','sign']]+[('budget',I),('date',T),('origin',T),('fx',D)]+[(k,D) for k in ['observed','model_q025','model_q50','model_q975','baseline_q025','baseline_q50','baseline_q975']]),
+ 'fold_reference':schema([(k,S) for k in ('account_id','currency','target','fold')]+[('date',T),('origin',T)]+[(k,D) for k in ('ref_lower','ref_point','ref_upper')]+[(k,B) for k in ('reference_alert','winner_alert','baseline_alert')]),
  'events':schema([(k,S) for k in ['account_id','currency','taxonomy','cohort','target','fold','source','severity','reasons']]+[('budget',I),('date',T),('has_alert',B),('overdraft',B)]+[(k,D) for k in ['observed','lower','upper','percentage']]),
  'metrics':schema([(k,S) for k in ['account_id','currency','cohort','taxonomy','target','fold','input','comparison_id','candidate','role','population_hash']]+[('budget',I),('n',I),('mape_n',I)]+[(k,D) for k in ['ae_sum','se_sum','smape_sum','mape_sum','covered_sum','width_sum','ae_scaled_sum','se_scaled_sum']]),
  'candidates':schema([(k,S) for k in ['candidate','input','parameters_json']]+[('selection_score',D)]),

@@ -56,13 +56,12 @@ class HorizonBooster(nn.Module):
 
 class LightGBMDefinition:
     encoder_search = False
-    device = "cpu"
 
     def supports(self, historical, future):
         pass
 
     def validate_study(self, study, curves, spec):
-        if curves.get("interval", {}).get("method") != "mad" or spec.residuals:
+        if (not curves.get("approximation") and curves.get("interval", {}).get("method") != "mad") or spec.residuals:
             raise ValueError("LightGBM requires a direct point forecast")
         if spec.tree_search is None:
             raise ValueError("Declare tree_search for LightGBM")
@@ -88,7 +87,7 @@ class LightGBMDefinition:
 
     def fit(self, *, series, end, spec, candidate, device, calendar, config, on_epoch,
             monitor, make_network, make_batch, **_):
-        from lightgbm import Booster, Dataset
+        from .training_gpu import lightgbm_params, make_booster
 
         model = make_network(spec, candidate, config["dropout"])
         tree = model.external
@@ -111,7 +110,7 @@ class LightGBMDefinition:
         labels = np.empty(windows * spec.horizon, dtype=np.float32)
         for offset in range(0, windows, spec.batch_size):
             features, _, truth = make_batch(series, refs[offset:offset + spec.batch_size], spec,
-                                            candidate, device, calendar, True)
+                                            candidate, "cpu", calendar, True)
             rows = tree.matrix(features["history_y"], features.get("history_calendar"),
                                features.get("future_calendar"))
             if matrix is None:
@@ -119,10 +118,9 @@ class LightGBMDefinition:
             start = offset * spec.horizon
             matrix[start:start + len(rows)] = rows
             labels[start:start + len(rows)] = truth.numpy().reshape(-1)
-        params = dict(objective="regression_l1", metric="l1", verbosity=-1, seed=spec.seed,
-                      num_threads=tree.threads, force_col_wise=True, **candidate.tree_params)
-        dataset = Dataset(matrix, label=labels, params=params)
-        tree.booster = Booster(train_set=dataset, params=params)
+        params = dict(objective="regression_l1", metric="l1", seed=spec.seed,
+                      num_threads=tree.threads, **candidate.tree_params, **lightgbm_params(device))
+        tree.booster, tree.training_backend = make_booster(matrix, labels, params)
         def early_stop_loss():
             error, count = 0.0, 0
             indices = [series_index for series_index, item in enumerate(series)

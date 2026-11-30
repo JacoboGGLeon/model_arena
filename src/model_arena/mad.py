@@ -34,4 +34,4 @@ def mad_envelopes(point, history, *, target, window, multiplier):
 
 
 def point_forecast(candidate):
-    return getattr(candidate, "interval", {}).get("method") == "mad"
+    return bool(getattr(candidate, "approximation", False)) or getattr(candidate, "interval", {}).get("method") == "mad"

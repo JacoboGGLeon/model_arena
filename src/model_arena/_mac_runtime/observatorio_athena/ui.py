@@ -46,7 +46,8 @@ def alert_figure(history,daily,events,families,bands):
 def render_app(config,athena):
  st.set_page_config(page_title='Observatorio de Cuentas Contables',layout='wide')
  st.markdown(CSS,unsafe_allow_html=True)
- st.sidebar.markdown('<div class="obs-brand">Observatorio</div><div class="obs-brand-sub">CUENTAS CONTABLES · STREAMLIT + ATHENA · 0.13.1</div>',unsafe_allow_html=True)
+ from model_arena import __version__
+ st.sidebar.markdown(f'<div class="obs-brand">Observatorio</div><div class="obs-brand-sub">CUENTAS CONTABLES · STREAMLIT + ATHENA · {__version__}</div>',unsafe_allow_html=True)
  tag=hashlib.sha256(json.dumps(asdict(config),sort_keys=True).encode()).hexdigest()
  @st.cache_data(ttl=300,max_entries=128,show_spinner=False)
  def fetch(sql,cache_tag,_client):return _client.all(sql)[0]
@@ -89,8 +90,16 @@ def render_app(config,athena):
  try:
   view=read_view(selected.manifest_uri,tag,athena) or view
  except Exception:
+  if 'Aproximación' in str(selected.protocol):
+   st.error('No se pudo leer el método de referencia de la publicación. Actualiza el monitor para reintentar.');return
   st.sidebar.caption('Se usan las etiquetas MAC de compatibilidad para esta publicación.')
- repo=Repository(config,selected.run_id,pub,int(selected.shards),mac2_events=view.get('interval_method')=='mad')
+ if view.get('fold_reference'):
+  params=view.get('reference_parameters',{})
+  method=view.get('interval_method')
+  label={'mad':'MAD causal','percentiles':'Percentiles históricos causales'}.get(method)
+  if label is None:st.error('Método de referencia desconocido');return
+  st.sidebar.caption('Referencia de la publicación · '+label+(f" · {params['window']} cierres previos" if 'window' in params else ''))
+ repo=Repository(config,selected.run_id,pub,int(selected.shards),mac2_events=bool(view.get('fold_reference')) or view.get('interval_method')=='mad')
  targets={item['id']:item for item in view['targets']}
  page=st.sidebar.radio('Monitor',['Historia y budgets','Model Arena','Alertamientos'])
  if st.sidebar.button('Actualizar resultados'):
@@ -99,7 +108,7 @@ def render_app(config,athena):
    if k.startswith('query_'):del st.session_state[k]
   st.rerun()
  with st.sidebar.expander('Procedencia'):
-  st.caption('Publicación: '+pub);st.caption(selected.protocol);st.caption('Versión del monitor: Model Arena 0.1.9')
+  st.caption('Publicación: '+pub);st.caption(selected.protocol);st.caption('Versión del monitor: Model Arena '+__version__)
   if st.button('Ver calendario de esta publicación',key='calendar_provenance'):
    try:
     calendar_info=data(f'SELECT * FROM {repo.table("calendar_provenance")} WHERE {repo.where()}')
@@ -303,4 +312,4 @@ def render_app(config,athena):
 
  else:
   from .alerts_view import render_alerts
-  render_alerts(repo,data,paged,filters)
+  render_alerts(repo,data,paged,filters,has_reference=view.get('fold_reference')=='fold_reference',reference_method=view.get('interval_method'))

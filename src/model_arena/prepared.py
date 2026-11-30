@@ -24,6 +24,7 @@ def protocol(project, cfg):
         horizon=cfg["model"]["horizon"],
         segmenter=curves.get("policies", {}).get("segmenter"),
         interval=curves.get("interval"),
+        reference_protocol="causal_components_v2" if curves.get("approximation") else None,
         approximation=curves.get("approximation", False),
     )
 
@@ -56,7 +57,7 @@ def create(project, cfg, worker, spec, config_path, device, store):
             len(axis) - cfg["curvas"]["interval"]["window"] if cfg["curvas"].get("approximation") else 0
         )
         required_bytes = 8 * len(ordered) * (2 * len(axis) + 6 * label_days)
-        check_space(project, extra_bytes=required_bytes, stage="congelar valores y etiquetas MAD")
+        check_space(project, extra_bytes=required_bytes, stage="congelar valores y etiquetas de referencia")
         values = np.lib.format.open_memmap(
             stage / "values.npy", mode="w+", dtype="float64", shape=(len(ordered), 2, len(axis))
         )
@@ -72,7 +73,7 @@ def create(project, cfg, worker, spec, config_path, device, store):
             if labels is not None:
                 for j, target in enumerate(("saldo", "variacion")):
                     labels[i, :, j] = references(
-                        s.values, w, len(axis) - w, target=target, window=w, multiplier=interval["multiplier"]
+                        s.values, w, len(axis) - w, target=target, window=w, multiplier=interval["multiplier"], method=interval["method"]
                     )
         del values, labels
         h = spec.horizon

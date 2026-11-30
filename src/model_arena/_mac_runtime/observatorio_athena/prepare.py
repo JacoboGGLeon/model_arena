@@ -162,7 +162,7 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  run=root.parent
  report=json.loads((root/'resultados_x0.json').read_text())
  interval=report.get('config',{}).get('curvas',{}).get('interval',{'method':'percentiles'})
- mad=interval['method']=='mad'
+ mad=bool(report.get('config',{}).get('curvas',{}).get('approximation')) or interval['method']=='mad'
  if report.get('version')!='0.11.0':raise ValueError('Adaptador para corrida Arena 0.11.0; no convierte silenciosamente otro protocolo')
  source=run/'source/engine1.parquet';definitions=json.loads((root/'candidatos.json').read_text())
  calendar_manifest=run.parent/'calendar/provenance.json'
@@ -285,6 +285,17 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
   dates=paired['date'].unique().to_list()
   context=pl.scan_parquet(ctx_path).filter(pl.col('date').is_in([str(d)[:10] for d in dates])).collect()
   paired=paired.with_columns(pl.col('date').cast(pl.String)).join(context,on=['account_id','date'],validate='m:1',how='left')
+  reference=None
+  if report['config']['curvas'].get('approximation') and record['fold'] in ('F1','F2','F3'):
+   keys=['account_id','currency','target','fold','date','origin']
+   labels=pl.read_parquet(root/record['predicciones']).filter(pl.col('method')=='Winner')
+   reference=(labels.pivot(on='component',index=keys,values='reference_value')
+       .rename({'Q2.5':'ref_lower','Q50':'ref_point','Q97.5':'ref_upper'})
+       .with_columns(pl.col('date').cast(pl.String)))
+   paired=paired.join(reference,on=keys,how='left',validate='1:1')
+   invalid=(~pl.all_horizontal(pl.col(k).is_finite().fill_null(False) for k in ('ref_lower','ref_point','ref_upper'))
+       | (pl.col('ref_point')!=pl.col('observed')) | (pl.col('ref_lower')>pl.col('ref_upper')))
+   if paired.filter(invalid).height:raise ValueError('Referencia incompleta o desalineada en '+record['fold'])
   daily=[];events=[];engine2=[];validation=[]
   for r in paired.to_dicts():
    candidate=r['candidate'];target=r['target'];aid=r['account_id'];ccy=r['currency'];fold=r['fold']
@@ -300,6 +311,8 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
     if e['active']:events.append(dict(account_id=aid,currency=ccy,taxonomy=r['taxonomy'],cohort=r['cohort'],budget=r['budget'],date=day(r['date']),target=target,fold=fold,source=label,severity=e['severity'],reasons='|'.join(e['reasons']),has_alert=any(x!='ALERTA_SOBREGIRO' for x in e['reasons']),overdraft=e['overdraft'],observed=r['observed'],lower=e['lower'],upper=e['upper'],percentage=e['percentage']))
    if r['balance'] is None:raise ValueError('Predicción observada sin historia de Engine 1: '+aid)
    validation.append(dict(account_id=aid,cutoff_date=r['date'],evaluation_phase=fold,gl_account_id=aid[:-len(ccy)] if aid.endswith(ccy) else aid,currency_id=ccy,classification_account_type=r['sign'],gl_account_hist_behaviour_type=r['taxonomy'],saldo_del_dia=r['balance'],variacion_saldo=r['variation'],saldo_anterior=r['previous_balance'],saldo_del_dia_valorizado=r['balance']*r['fx'],saldo_del_dia_anterior_valorizado=r['previous_balance']*r['fx'],variacion_valorizada=r['variation']*r['fx'],tipo_cambio_final=r['fx'],stddev_saldo_del_dia=r['std_balance'],stddev_variacion_saldo=r['std_variation'],final_model=candidate,cross_key_id=aid+('_var' if target=='variacion' else ''),forecast=r['model_q50'],lower_interval=r['model_q025'],upper_interval=r['model_q975']))
+   if reference is not None:
+    validation[-1].update({k:r[k] for k in ('ref_lower','ref_point','ref_upper')})
    if mad:
     validation[-1].update(baseline_point=r['baseline_q50'],baseline_lower=r['baseline_q025'],baseline_upper=r['baseline_q975'])
   # Accounting-zero rules remain independent of learned forecasting eligibility.
@@ -324,6 +337,20 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
          pl.col('baseline_lower').alias('lower_interval'),pl.col('baseline_upper').alias('upper_interval'))
      result=rules.run_partitioned(baseline,context=partitions,atypical_as_trainable=True)
      events.extend(mac2_events(result,source='Baseline',fold=fold,accounts=accounts))
+    if reference is not None:
+     reference_inputs=inputs.with_columns(pl.col('ref_point').alias('forecast'),
+         pl.col('ref_lower').alias('lower_interval'),pl.col('ref_upper').alias('upper_interval'))
+     evaluated=rules.run_partitioned(reference_inputs,context=partitions,atypical_as_trainable=True)
+     reference_events=mac2_events(evaluated,source='Referencia',fold=fold,accounts=accounts)
+     active={(e['account_id'],str(e['date'])[:10],e['target'],e['source'])
+             for e in [*events,*reference_events] if e['has_alert']}
+     reference_rows=[]
+     for row in reference.iter_rows(named=True):
+      key=(row['account_id'],str(row['date'])[:10],row['target'])
+      reference_rows.append({**row,'date':day(row['date']),'origin':day(row['origin']),
+          **{col:(*key,source) in active for col,source in
+             [('reference_alert','Referencia'),('winner_alert','Winner'),('baseline_alert','Baseline')]}})
+     writer.by_account('fold_reference',reference_rows)
   writer.by_account('daily',daily)
   if mad:
    for event in events:event['date']=day(event['date'])
@@ -390,7 +417,9 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  if report.get('config',{}).get('curvas',{}).get('approximation'):
   manifest['protocol']='Aproximación causal L/y/U. Score nativo 0.5 MAE + 0.5 RMSE por trayectoria. F1–F3 usados en selección.'
   manifest['view']['routing']=['account_id','target','component']
-  manifest['view']['components']={'Q2.5':'limite_inferior_MAD','Q50':'puntual','Q97.5':'limite_superior_MAD'}
+  manifest['view']['fold_reference']='fold_reference'
+  manifest['view']['reference_parameters']={k:interval[k] for k in ('method','window','multiplier') if k in interval and (k!='multiplier' or interval['method']=='mad')}
+  manifest['view']['components']={'Q2.5':'limite_inferior_'+interval['method'],'Q50':'puntual','Q97.5':'limite_superior_'+interval['method']}
  manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
  for name in ['_context.parquet','_sorted_source.parquet']:(out/name).unlink(missing_ok=True)
  progress('Preparación completa: '+str(manifest_path))

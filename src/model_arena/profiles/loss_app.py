@@ -48,7 +48,7 @@ if frame.is_empty():
 options = sorted(frame["candidate"].unique().to_list())
 highlight = st.selectbox("Resaltar candidato", ["Ninguno", *options])
 st.caption(
-    "X: época · Y: pinball normalizado, menor es mejor. Cada curva identifica un candidato y ajuste en el hover. Colores: verde = entrenamiento; rojo discontinuo = validación."
+    "X: época · Y: pérdida registrada, menor es mejor. Cada curva identifica un candidato y ajuste en el hover. Colores: verde = entrenamiento; rojo discontinuo = validación."
 )
 if kind == "Ventanas fijas":
     st.caption(

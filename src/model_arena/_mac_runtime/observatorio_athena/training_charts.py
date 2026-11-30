@@ -19,6 +19,6 @@ def loss_figure(curves,highlight=None):
                     line={'color':('#1464a5' if row==1 else '#02a5a5') if active else '#a8b5c5','width':3 if active else 1},opacity=1 if active else .45,
                     hovertemplate=candidate+' · '+fold+'<br>Época %{x}<br>Loss %{y:.6g}<extra></extra>'),row=row,col=col)
             fig.update_xaxes(title_text='Época' if row==2 else None,row=row,col=col)
-            fig.update_yaxes(title_text='Pinball' if col==1 else None,row=row,col=col)
+            fig.update_yaxes(title_text='Pérdida' if col==1 else None,row=row,col=col)
     fig.update_layout(template='plotly_white',height=650,margin={'t':65,'b':50,'l':55,'r':20},hovermode='closest')
     return fig

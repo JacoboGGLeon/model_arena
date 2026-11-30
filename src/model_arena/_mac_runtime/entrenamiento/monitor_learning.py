@@ -19,7 +19,7 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
     origins=rng.integers(max(spec.window,spec.horizon),end-spec.horizon+1,size=len(selected))
     train_refs=list(zip(selected,origins.tolist()))
     validation_refs=[(i,end) for i in selected] if fold!='FUTURO' else []
-    epoch_counter=[0]
+    epoch_counters={}
     point = point_forecast(candidate)
     outputs = 1 if point else len(CURVE_PROBS)
     if detail_path is not None:
@@ -35,7 +35,9 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
     def measure(model):
         if detail_path is not None:
             check_space(detail_path, stage=f"{candidate.id} {fold} época")
-        epoch_counter[0]+=1
+        component=getattr(model,"label_index",None)
+        epoch=epoch_counters.get(component,0)+1
+        epoch_counters[component]=epoch
         details=[]
         previous=model.training;model.eval()
         def loss(series,refs,split):
@@ -58,7 +60,7 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
                         for target,value in zip(targets,values):
                             details.append(dict(account_id=item.id,currency=item.currency,budget=item.budget,
                                 cohort=item.cohort,taxonomy='cuentas_entrenamiento',candidate=candidate.id,
-                                fold=fold,target=target,split=split,epoch=epoch_counter[0],loss=float(value),
+                                fold=fold,target=target,split=split,epoch=epoch,loss=float(value),
                                 n_observations=spec.horizon*outputs))
                     count+=len(truth)*spec.horizon*outputs
             return dict(zip(targets,total/count if count else [None]*len(targets)))
@@ -66,7 +68,21 @@ def build_monitor(training,full,end,spec,candidate,device,calendar,fold,cfg,deta
             train=loss(training,train_refs,'train');validation=loss(full,validation_refs,'validation')
             if detail_path is not None and details:
                 import polars as pl
-                write_parquet(pl.DataFrame(details), detail_path/f"epoch_{epoch_counter[0]:04d}.parquet")
+                path=detail_path/f"epoch_{epoch:04d}.parquet"
+                current=pl.DataFrame(details)
+                if component in (1,2):
+                    previous_rows=pl.read_parquet(path)
+                    keys=['account_id','target','split','epoch','candidate','fold']
+                    current=current.join(previous_rows.select(*keys,pl.col('loss').alias('prior_loss'),
+                        pl.col('n_observations').alias('prior_n')),on=keys,validate='1:1',how='left')
+                    if current['prior_n'].null_count() or current.height!=previous_rows.height:
+                        raise ValueError('Componentes de seguimiento con distinta población')
+                    current=current.with_columns(
+                        ((pl.col('loss')*pl.col('n_observations')+pl.col('prior_loss')*pl.col('prior_n')) /
+                         (pl.col('n_observations')+pl.col('prior_n'))).alias('loss'),
+                        (pl.col('n_observations')+pl.col('prior_n')).alias('n_observations')
+                    ).drop('prior_loss','prior_n')
+                write_parquet(current,path)
             return {**{f'fixed_train_{t}':train.get(t) for t in ['saldo','variacion']}, **{f'fixed_validation_{t}':validation.get(t) for t in ['saldo','variacion']}}
         finally:model.train(previous)
     measure.selection=dict(account_ids=[training[i].id for i in selected],train_origins=[o for i,o in train_refs],validation_origin=end if validation_refs else None,seed=spec.seed+901)

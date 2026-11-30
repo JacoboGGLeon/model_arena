@@ -14,6 +14,6 @@ def figure(curves):
                 g=g.sort_values('epoch');label=candidate+' · '+('Entrenamiento' if split=='train' else 'Validación')
                 fig.add_trace(go.Scatter(x=g.epoch,y=g.loss,name=label,legendgroup=label,showlegend=row==1 and col==1,line={'color':colors[candidate],'dash':'solid' if split=='train' else 'dash'},hovertemplate=label+'<br>Época %{x}<br>Loss %{y:.9g}<extra></extra>'),row=row,col=col)
             fig.update_xaxes(title_text='Época' if row==2 else None,row=row,col=col)
-            fig.update_yaxes(title_text='Pinball escalado' if col==1 else None,row=row,col=col)
+            fig.update_yaxes(title_text='Pérdida escalada' if col==1 else None,row=row,col=col)
     fig.update_layout(template='plotly_white',height=700,legend={'orientation':'h','y':-.17},margin={'t':65,'b':100})
     return fig

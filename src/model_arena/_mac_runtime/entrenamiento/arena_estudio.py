@@ -136,6 +136,13 @@ def fit_saved(root, seen, dates, end, spec, candidate, fold, device, calendar, c
     path.parent.mkdir(exist_ok=True)
     if path.exists():
         saved = torch.load(path,map_location=device,weights_only=False)
+        if torch.device(device).type == "cuda":
+            tree = getattr(candidate, "family", "") == "lightgbm"
+            backend = "lightgbm-opencl" if tree else "pytorch-cuda"
+            count = 3 if getattr(candidate, "approximation", False) else 1
+            evidence = saved.get("training_backends", [])
+            if len(evidence) != count or any(item.get("backend") != backend for item in evidence):
+                raise ValueError(f"Checkpoint sin evidencia de entrenamiento en GPU: {path.name}")
         from agentic_forecasting.curve_models import restore_network
         model = restore_network(spec,candidate,cfg['dropout']).to(device)
         if saved.get('upstream_provenance') != getattr(getattr(model, 'external', None), 'provenance', None):
@@ -171,9 +178,19 @@ def fit_saved(root, seen, dates, end, spec, candidate, fold, device, calendar, c
     from monitor_learning import build_monitor
     monitor=build_monitor(known,seen,end,spec,candidate,device,calendar,fold,cfg,detail_path=root/"loss_entities"/f"{candidate.id}_{fold}")
     model = fit_curves(known,end,spec,candidate,device,calendar,cfg,on_epoch=on_epoch,monitor=monitor)
+    heads = model.heads if hasattr(model, "heads") else [model]
+    backends = []
+    for head in heads:
+        if getattr(candidate, "family", "") == "lightgbm":
+            backends.append(head.external.training_backend)
+        else:
+            devices = {p.device.type for p in head.parameters() if p.requires_grad}
+            if devices != {torch.device(device).type}:
+                raise RuntimeError(f"Dispositivo incorrecto en los parámetros entrenables: {devices}")
+            backends.append({"backend": "pytorch-" + torch.device(device).type})
     temp = path.with_suffix('.tmp')
     check_space(root, extra_bytes=sum(v.numel()*v.element_size() for v in model.state_dict().values())*2, stage="checkpoint")
-    torch.save(dict(upstream_provenance=getattr(getattr(model, 'external', None), 'provenance', None),state_dict=model.state_dict(),candidate=vars(candidate),spec=asdict(spec),calendar_sha256=calendar.source_sha256,
+    torch.save(dict(training_backends=backends,upstream_provenance=getattr(getattr(model, 'external', None), 'provenance', None),state_dict=model.state_dict(),candidate=vars(candidate),spec=asdict(spec),calendar_sha256=calendar.source_sha256,
                     training_history=history,loss_monitor=monitor.selection,end=end,fold=fold,scaling='asinh(history/scale); forecast*scale',version='0.11.0',training_account_ids=[s.id for s in seen]),temp)
     temp.replace(path)
     return model
@@ -195,7 +212,7 @@ def emit(model, series, dates, end, spec, candidate, fold, device, calendar):
     if getattr(candidate, "approximation", False) and observed is not None:
         from model_arena.approximation import series_references
         labels = np.stack([series_references(s,end,spec.horizon,target=candidate.target,
-                          window=candidate.interval["window"],multiplier=candidate.interval["multiplier"])
+                          window=candidate.interval["window"],multiplier=candidate.interval["multiplier"], method=candidate.interval["method"])
                           for s in series]).ravel()
         frame = frame.with_columns(pl.Series("reference_value", np.tile(labels, 2)))
     return frame
@@ -242,7 +259,7 @@ def run_study(run, config_path, device, *, stage="all"):
         pooled_inputs = task.get('inputs')
         fixed_input = task.get('input')
         encoder_kinds = cfg.get('encoder_kinds', []) if model_definitions()[family].encoder_search else []
-        mad = cfg.get('interval', {}).get('method') == 'mad'
+        mad = cfg.get('approximation', False) or cfg.get('interval', {}).get('method') == 'mad'
         if pooled_inputs:
             study_key = f'pooled_{family}_{target}'
             startup = task['startup_trials_per_input']
@@ -291,7 +308,7 @@ def run_study(run, config_path, device, *, stage="all"):
                 candidate.input_features = cfg['input_specs'][inp]
                 candidate.transform = cfg['policies']['transform']
                 candidate.selection_metric = cfg['policies']['selection_metric']
-            if cfg.get("interval", {}).get("method") == "mad":
+            if mad:
                 candidate.approximation = cfg.get("approximation", False)
                 candidate.interval = cfg["interval"]
                 candidate.selection_metric = cfg["policies"]["selection_metric"]
@@ -426,7 +443,7 @@ def run_study(run, config_path, device, *, stage="all"):
         records.append(dict(modelo='Winner',fold=fold,origen=dates[end-1],desde=dates[end],hasta=dates[end+spec.horizon-1],predicciones=str(output.relative_to(root))))
         prior.append(fold)
     training_history=combine_history(root)
-    report=dict(version='0.11.0',training_history=str(training_history.relative_to(root)),loss_function=('MAE normalizado puntual' if config['curvas'].get('interval', {}).get('method') == 'mad' else 'pinball normalizado; tres cuantiles y dos objetivos'),validation_loss_available=False,corrida=run.name,horizonte=spec.horizon,
+    report=dict(version='0.11.0',training_history=str(training_history.relative_to(root)),loss_function=('Aproximación 0.5 MAE + 0.5 RMSE' if config['curvas'].get('approximation') else 'MAE normalizado puntual' if config['curvas'].get('interval', {}).get('method') == 'mad' else 'pinball normalizado; tres cuantiles y dos objetivos'),validation_loss_available=False,corrida=run.name,horizonte=spec.horizon,
         muestra=dict(entrenadas=len(seen),atipicas_zero_shot=len(atypical)),ajustes=records[:-1],futuro=records[-1],
         seleccion=dict(mejor_tft='Winner',referencia_recomendada_en_esta_prueba='Winner'),config=config)
     write(root/RESULT,report)

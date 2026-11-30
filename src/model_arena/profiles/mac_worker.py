@@ -31,6 +31,11 @@ def execute(project, stage, requested=None):
     device = json.loads((project / "project.json").read_text())["device"]
     if stage in ("tune", "fit", "predict", "postprocess") and device == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA requested but unavailable")
+    if stage in ("tune", "fit") and device == "cuda":
+        from .training_gpu import verify_training_gpu
+        if read(project / "project.json").get("gpu_training_protocol") != 1:
+            raise ValueError("Crea una corrida nueva para entrenar con verificación de GPU.")
+        print("GPU de entrenamiento verificada ·", verify_training_gpu(cfg["curvas"].get("families", {})), flush=True)
     run = project / "run"
     run.mkdir(exist_ok=True)
     if stage == "prepare":

@@ -2,10 +2,17 @@
 import numpy as np
 
 
-def references(values, origin, horizon, *, target, window, multiplier):
+def references(values, origin, horizon, *, target, window, multiplier, method="mad"):
     """Use only balances strictly before each label date to compute its limits."""
     if origin < window or origin + horizon > len(values):
         raise ValueError("Incomplete history or labels for MAD reference")
+    index = ("saldo", "variacion").index(target)
+    if method == "percentiles":
+        prior = np.lib.stride_tricks.sliding_window_view(values[origin-window:origin+horizon-1, index], window)
+        low, high = np.quantile(prior, [.025, .975], axis=1)
+        return np.column_stack((low, values[origin:origin+horizon, index], high))
+    if method != "mad":
+        raise ValueError("Unknown approximation reference: " + str(method))
     history = np.lib.stride_tricks.sliding_window_view(
         values[origin-window:origin+horizon-1, 0], window)
     changes = np.diff(history, axis=1)
@@ -16,10 +23,10 @@ def references(values, origin, horizon, *, target, window, multiplier):
     return np.stack((center-radius, point, center+radius), axis=-1)
 
 
-def series_references(series, origin, horizon, *, target, window, multiplier):
+def series_references(series, origin, horizon, *, target, window, multiplier, method="mad"):
     cache = getattr(series, "mad_labels", None)
     if cache is None:
-        return references(series.values, origin, horizon, target=target, window=window, multiplier=multiplier)
+        return references(series.values, origin, horizon, target=target, window=window, multiplier=multiplier, method=method)
     if origin < window or origin + horizon > len(series.values):
         raise ValueError("Outside fold or MAD window")
     return cache[origin-window:origin-window+horizon, ("saldo", "variacion").index(target)]

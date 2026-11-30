@@ -27,7 +27,7 @@ class MacProject:
 
     @classmethod
     def create(
-        cls, path, *, training_config, publication_config, calendar_path=None, calendar=None, device="cuda", run_spec=None, hpo_fraction=1.0
+        cls, path, *, training_config, publication_config, calendar_path=None, calendar=None, device="cuda", run_spec=None, hpo_fraction=1.0, reference_method=None
     ):
         path = Path(path).expanduser().resolve()
         if path.exists():
@@ -89,17 +89,21 @@ class MacProject:
             raise ValueError("final_epochs debe ser un entero positivo")
         curves["input_search"] = InputSearchSpec.model_validate(curves.get("input_search", {})).model_dump(exclude_none=True)
         curves["policies"] = MacPolicy.model_validate(curves.get("policies", {})).model_dump(mode="json")
+        if reference_method is not None:
+            if not curves.get("approximation") or reference_method not in ("mad", "percentiles"):
+                raise ValueError("Choose mad or percentiles for an approximation profile")
+            curves["interval"] = {**curves.get("interval", {}), "method": reference_method}
         interval = MacIntervalSpec.model_validate(curves.get("interval", {}))
-        if interval.method == "mad":
+        if curves.get("approximation") or interval.method == "mad":
             if not families:
                 raise ValueError("Declare families for MAD point forecasts")
             activations = curves.setdefault("activations", list(MAC_ACTIVATIONS))
             if not activations or len(set(activations)) != len(activations) or set(activations) - set(MAC_ACTIVATIONS):
                 raise ValueError("MAD activations must be a unique subset of ReLU, GELU, Tanh")
             if interval.window > training["model"]["window"]:
-                raise ValueError("MAD reference window cannot exceed the training lookback")
+                raise ValueError("Reference window cannot exceed the training lookback")
             if curves["policies"]["selection_metric"] != ("hybrid_mae_rmse" if curves.get("approximation") else "scaled_mae"):
-                raise ValueError("Selection metric inconsistent with the declared MAD approximation mode")
+                raise ValueError("Selection metric inconsistent with the declared approximation mode")
         curves["interval"] = interval.model_dump()
         studies = study_plan(curves, training["model"]["epochs"])
         if run_spec is not None:
@@ -121,6 +125,7 @@ class MacProject:
         shutil.copy2(publication_config, path / "publication.json")
         settings = dict(
             device=device,
+            gpu_training_protocol=1,
             training_sha=digest(path / "training.json"),
             publication_sha=digest(path / "publication.json"),
             calendar_sha=digest(calendar),

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21
+
+The ADA training profile verifies CUDA for neural models and NVIDIA OpenCL for LightGBM before HPO and final fitting. Checkpoints record the backend for each component. This release also includes the linear MLP family and supports causal MAD and historical percentile bounds for the three-component forecasting task.
+
 ## 0.1.16
 
 Validate matched observations, origins, scale, inventory and component coverage before scoring. Compare HPO candidates on their common sample and use full finalist predictions for operational CV.

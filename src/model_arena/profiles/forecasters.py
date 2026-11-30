@@ -34,7 +34,7 @@ class TorchDefinition:
             quota = study.get("startup_trials_per_input", study["trials"])
             if not spec.adaptive_inputs and quota < len(curves.get("encoder_kinds", ["tft_compact"])):
                 raise ValueError("Each input needs enough trials to cover all encoders")
-        if spec.residuals and curves.get("interval", {}).get("method") != "mad":
+        if spec.residuals and (not curves.get("approximation") and curves.get("interval", {}).get("method") != "mad"):
             raise ValueError("Residual profiles require a point forecast")
 
     def suggest(self, trial, config, search, *, window):
@@ -57,7 +57,7 @@ class TorchDefinition:
                     params["residual"]["width"] = trial.suggest_categorical("residual_width", residual["widths"])
             return params
         params = suggest_parameters(
-            self.name, trial, search, mac_point=config.get("interval", {}).get("method") == "mad",
+            self.name, trial, search, mac_point=bool(config.get("approximation")) or config.get("interval", {}).get("method") == "mad",
             moving_avg_max=min(20, window),
         )
         return dict(family_params=params, encoder_kind=self.name, encoder_design="independent",
@@ -101,6 +101,8 @@ def model_definitions() -> dict[str, ForecasterDefinition]:
     from .encoder_sac import EncoderSAC, VARIANTS
     definitions.update({name: EncoderSAC(name, encoder_search=True) for name in VARIANTS})
     definitions["lightgbm"] = LightGBMDefinition()
+    from .linear_mlp import LinearMLPDefinition
+    definitions["linear_mlp"] = LinearMLPDefinition("linear_mlp")
     for entry in entry_points(group="model_arena.mac_models"):
         if entry.name in definitions:
             raise ValueError(f"Duplicate MAC model definition: {entry.name}")
