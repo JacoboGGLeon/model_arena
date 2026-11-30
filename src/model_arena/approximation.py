@@ -16,6 +16,15 @@ def references(values, origin, horizon, *, target, window, multiplier):
     return np.stack((center-radius, point, center+radius), axis=-1)
 
 
+def series_references(series, origin, horizon, *, target, window, multiplier):
+    cache = getattr(series, "mad_labels", None)
+    if cache is None:
+        return references(series.values, origin, horizon, target=target, window=window, multiplier=multiplier)
+    if origin < window or origin + horizon > len(series.values):
+        raise ValueError("Outside fold or MAD window")
+    return cache[origin-window:origin-window+horizon, ("saldo", "variacion").index(target)]
+
+
 def trajectory_loss(error):
     """Reduce horizon before averaging series or components; finite gradient at zero."""
     import torch
