@@ -20,7 +20,7 @@ def selection_report(curves, series=None):
     selected = winners.filter(
         (pl.col("account_id") == sample[0]) & (pl.col("currency") == sample[1])
     )
-    scores = (pl.scan_parquet(curves / "scores.parquet")
+    scores = (pl.scan_parquet(curves / ("selection_scores.parquet" if (curves / "selection_scores.parquet").exists() else "scores.parquet"))
               .filter((pl.col("account_id") == sample[0]) & (pl.col("currency") == sample[1]))
               .group_by(SLOT + ["candidate"])
               .agg(pl.col("fold").n_unique().alias("folds"), pl.col("mae","rmse","score").mean())
@@ -34,6 +34,7 @@ def selection_report(curves, series=None):
     comparisons = []
     for candidate in selected["candidate"].unique():
         paths = sorted((curves / "predicciones").glob(f"{candidate}_F[123].parquet"))
+        paths = [curves/"predicciones_finalistas"/p.name if (curves/"predicciones_finalistas"/p.name).exists() else p for p in paths]
         if not paths:
             continue
         baseline = (pl.scan_parquet(paths)
