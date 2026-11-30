@@ -62,6 +62,7 @@ class RunSpec(Contract):
     models: list[GroupMember] = Field(min_length=1)
     objectives: dict[Identifier, PositiveInt] = Field(min_length=1)
     approximation: bool = False
+    adaptive_inputs: bool = False
     sampler_startup: PositiveInt = 3
     residuals: dict[Identifier, ResidualSpec] = Field(default_factory=dict)
     tree_search: TreeSearch | None = None
@@ -78,7 +79,7 @@ class RunSpec(Contract):
             raise ValueError("Declare one baseline per objective when using residuals")
         for objective, budget in self.objectives.items():
             per_model, remainder = divmod(budget, len(self.models))
-            if remainder or any(per_model == 0 or per_model % len(model.inputs) for model in self.models):
+            if remainder or any(per_model == 0 or (per_model < len(model.inputs) if self.adaptive_inputs else per_model % len(model.inputs)) for model in self.models):
                 raise ValueError(f"{objective}: budget must split equally across models and their inputs")
         return self
 
@@ -97,6 +98,6 @@ class RunSpec(Contract):
             "family_inputs": models,
             "objective_budgets": self.objectives,
             "model_options": {member.model: member.options for member in self.models},
-            "input_search": {"mode": "balanced", "tpe_startup_trials": self.sampler_startup},
+            "input_search": ({"mode": "family_objective", "startup_trials_per_input": 1, "tpe_startup_trials": self.sampler_startup} if self.adaptive_inputs else {"mode": "balanced", "tpe_startup_trials": self.sampler_startup}),
             "run_spec": self.model_dump(mode="json"),
         }
