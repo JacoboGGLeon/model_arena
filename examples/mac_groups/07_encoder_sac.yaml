@@ -1,11 +1,11 @@
 name: 07_encoder_sac
 approximation: true
 objectives:
-  saldo: 120
-  variacion: 120
+  saldo: 24
+  variacion: 24
+adaptive_inputs: true
+sampler_startup: 4
 models:
-  - model: encoder_decoder
-    inputs: [X0, X1, X2, X3]
   - model: encoder_sac
     inputs: [X0, X1, X2, X3]
     options:
