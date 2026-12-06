@@ -6,3 +6,7 @@ from .profiles.run_spec import RunSpec
 from ._version import __version__ as __version__
 __all__ = ["ModelArena", "RunSpec", "ArenaSpec", "ModelSpec", "PanelSchema", "TemporalCV", "PruningSpec", "SearchSpec", "TrainingSpec"]
 
+
+from .triplet_global import GlobalTripletGRU, GlobalTripletSpec
+
+__all__ += ["GlobalTripletGRU", "GlobalTripletSpec"]

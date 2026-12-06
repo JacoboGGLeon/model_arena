@@ -253,3 +253,41 @@ The SAC profile compares encoder_decoder and four combinations of future return 
 Athena preparation fingerprints the canonical rows by date, checks cached daily Parquet shards shared within the workspace, and exports missing or changed days. The cache includes source-load provenance, FX and classifications. A change in provenance can trigger refresh even when the balance is identical. Engine 1 is read-only. A fresh ADA run records its own immutable prepared input and dates.
 
 Use project.prepare(preparation_id="new") to freeze a shared MAC preparation. Pass its ID to another project under the same parent directory to use the same source, eligible population and folds.
+
+## GRU global con heads por serie
+
+La versión 0.1.24 expone `GlobalTripletGRU` y `GlobalTripletSpec`.
+El preset interpreta los targets como curvas históricas descriptivas. Con
+`historical_mad`, el centro es el saldo observado. Con
+`historical_percentiles`, el centro es la mediana móvil de los 20 cierres
+previos. Se ajusta un modelo global por objetivo, con heads por identificador.
+
+```python
+from model_arena import GlobalTripletGRU, GlobalTripletSpec
+
+spec = GlobalTripletSpec(objective="historical_mad", device="cuda",
+                         calendar_features=["weekday", "payday"])
+model = GlobalTripletGRU(spec).fit(history, calendar=calendar)
+model.save("model")
+loaded = GlobalTripletGRU.load("model", device="cpu")
+forecast = loaded.predict(history, calendar=calendar, future_dates=next_dates)
+```
+
+El histórico debe contener una fila por serie y fecha, con el mismo eje de
+cierres para las series incluidas. El calendario lleva una fila por fecha y
+las columnas declaradas en el spec. En inferencia se pueden solicitar uno o
+varios IDs ajustados y se deben proporcionar los 20 próximos cierres en orden.
+
+### Entradas y salidas de SageMaker Pipelines
+
+- En TrainingStep, monta el histórico y el calendario en Parquet y la
+  configuración en JSON. Ejecuta
+  `python -m model_arena.triplet_job fit --history history.parquet --calendar calendar.parquet --config spec.json`.
+  En SageMaker el bundle queda en SM_MODEL_DIR.
+- En un ProcessingStep distinto, monta el bundle extraído y ejecuta
+  `python -m model_arena.triplet_job predict --history history.parquet --calendar calendar.parquet --model-dir model --future-dates future.parquet --output forecasts.parquet`.
+  El Parquet de fechas contiene la columna ds, o la columna de fecha del spec.
+- Para backtest, el histórico de fit termina antes de F1. Las referencias de
+  F1 se calculan aparte. El pipeline de ADA gestiona roles, recursos y destinos
+  S3. Los componentes de una banda histórica deben conservar su semántica
+  antes de cualquier conversión a layouts operativos MAC.
