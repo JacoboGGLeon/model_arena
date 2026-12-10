@@ -1,7 +1,7 @@
 """Ingesta Engine 1, HPO en tres folds y pronóstico de veinte pasos."""
 
 import argparse
-import fcntl
+import os
 import json
 import math
 from pathlib import Path
@@ -220,8 +220,14 @@ def main():
     args = parser.parse_args()
     run = args.run.resolve()
     run.mkdir(parents=True,exist_ok=True)
-    with (run/'curvas.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with (run/'curvas.lock').open('a+b') as lock:
+        if os.name=='nt':
+            import msvcrt
+            lock.write(b'0');lock.flush();lock.seek(0)
+            msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         write(run/'estado_curvas.json',dict(estado='EN_CURSO',ajustes=0))
         try:
             from arena_estudio import run_study as arena_run

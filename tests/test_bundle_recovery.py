@@ -44,6 +44,7 @@ def test_project_lock_blocks_concurrent_writer(tmp_path):
                 pass
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Immutable pre-0.1.5 runtime fixture requires POSIX; covered by Linux CI")
 @pytest.mark.train
 def test_upgrade_old_run_and_continue_without_refitting_completed_folds(tmp_path, monkeypatch):
     import torch

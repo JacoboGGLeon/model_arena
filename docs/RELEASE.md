@@ -1,3 +1,5 @@
+> Perfil histórico de compatibilidad. Para 0.1.10.1.post6 usa [ADA Run All](ADA_RUN_ALL.md) y los notebooks de `notebooks/ada_0110/`.
+
 # Publicación de la primera versión
 
 ## Estado

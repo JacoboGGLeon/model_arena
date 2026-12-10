@@ -97,7 +97,7 @@ def compact_csv(source, destination):
         ):
             raise ValueError("Verificación de compactación fallida: " + str(source))
         # Commit only after the compressed content has been read back and verified.
-        with temp.open("rb") as stream:
+        with temp.open("r+b") as stream:
             os.fsync(stream.fileno())
         temp.replace(destination)
         return {

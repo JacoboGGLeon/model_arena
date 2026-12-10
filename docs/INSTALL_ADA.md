@@ -1,3 +1,5 @@
+> Perfil histórico de compatibilidad. Para 0.1.10.1.post6 usa [ADA Run All](ADA_RUN_ALL.md) y los notebooks de `notebooks/ada_0110/`.
+
 # Instalación en ADA
 
 Python soportado inicialmente: 3.11 y 3.12. La plataforma observada utiliza Python 3.12.9. Selecciona un kernel con el PyTorch/CUDA aprobado por ADA antes del entrenamiento.

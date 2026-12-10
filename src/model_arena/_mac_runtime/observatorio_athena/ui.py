@@ -5,48 +5,20 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 from .repository import Repository,Filters
 from model_arena.presentation import publication_view, winner_rows
 from .layout_export import write_published_csv
 from .theme import CSS
 from .analysis import comparisons,score
-from .history_bands import CONTEXT, MAD_MULTIPLIER, MAD_SCALE, VIEWS, WINDOW, fold_points, history_bands_figure, intervals
-from .alert_taxonomy import SEVERITY_COLORS
-
-
-def alert_figure(history,daily,events,families,bands):
- fig=make_subplots(rows=3,cols=1,shared_xaxes=True,row_heights=[.43,.43,.14],vertical_spacing=.09,subplot_titles=['Saldo','Variación','Timeline'])
- for row,target in [(1,'saldo'),(2,'variacion')]:
-  h=history[history.target==target].sort_values('date');d=daily[daily.target==target].sort_values('date')
-  if 'Observado' in families:fig.add_trace(go.Scatter(x=h.date,y=h.observed,name='Observado',line={'color':'#235a97'},showlegend=row==1),row=row,col=1)
-  for family,prefix,color in [('Winner','model','#007a71'),('Baseline','baseline','#ba650f')]:
-   if family not in families:continue
-   for index,(fold,g) in enumerate(d.groupby('fold',sort=False)):
-    if bands:
-     fig.add_trace(go.Scatter(x=g.date,y=g[prefix+'_q025'],line={'width':0},showlegend=False,hoverinfo='skip'),row=row,col=1)
-     fig.add_trace(go.Scatter(x=g.date,y=g[prefix+'_q975'],line={'width':0},fill='tonexty',fillcolor='rgba('+','.join(str(int(color[i:i+2],16)) for i in (1,3,5))+',.12)',showlegend=False,hoverinfo='skip'),row=row,col=1)
-    fig.add_trace(go.Scatter(x=g.date,y=g[prefix+'_q50'],name=family+' · Q50',line={'color':color,'dash':'dash' if family=='Winner' else 'dot'},showlegend=row==1 and index==0,customdata=[fold]*len(g),hovertemplate='%{x}<br>%{customdata}<br>%{y:,.2f}<extra></extra>'),row=row,col=1)
-  if not events.empty:
-   for e in events[events.target==target].to_dict('records'):
-    label=e['reasons']+' · '+e['severity'];color=SEVERITY_COLORS.get(e['severity'],'#607d8b')
-    if e['has_alert']:fig.add_trace(go.Scatter(x=[e['date']],y=[e['observed']],mode='markers',name=label,text=[label],marker={'color':color,'symbol':'triangle-down' if 'INFERIOR' in e['reasons'] else 'triangle-up','size':10},showlegend=False,hovertemplate='%{x}<br>%{text}<br>%{y:,.2f}<extra></extra>'),row=row,col=1)
-    if e['overdraft']:fig.add_trace(go.Scatter(x=[e['date']],y=[e['observed']],mode='markers',name='Sobregiro',marker={'color':'#8739b5','symbol':'diamond-open','size':14},showlegend=False),row=row,col=1)
-    fig.add_trace(go.Scatter(x=[e['date']],y=[0],mode='markers',name=label,text=[target+' · '+label],marker={'color':color,'symbol':'circle' if target=='saldo' else 'circle-open','size':9 if target=='saldo' else 15},showlegend=False,hovertemplate='%{x}<br>%{text}<extra></extra>'),row=3,col=1)
- for fold,g in daily.groupby('fold'):
-  start=g.date.min();fig.add_vline(x=start,line_dash='dot',line_color='#b4c4d3')
-  fig.add_annotation(x=start,y=1.08,xref='x',yref='paper',text=fold,showarrow=False)
- fig.update_yaxes(range=[-1,1],showticklabels=False,row=3,col=1)
- fig.update_xaxes(matches='x3',showspikes=True,spikemode='across')
- fig.update_layout(template='plotly_white',height=740,hovermode='x unified',legend={'orientation':'h','y':-.12})
- return fig
+from .history_bands import CONTEXT, MAD_MULTIPLIER, MAD_SCALE, VIEWS, WINDOW, fold_points, history_bands_figure, intervals, connected_history_figure
 
 
 def render_app(config,athena):
  st.set_page_config(page_title='Observatorio de Cuentas Contables',layout='wide')
  st.markdown(CSS,unsafe_allow_html=True)
- st.sidebar.markdown('<div class="obs-brand">Observatorio</div><div class="obs-brand-sub">CUENTAS CONTABLES · STREAMLIT + ATHENA · 0.13.1</div>',unsafe_allow_html=True)
+ storage_label=getattr(config,'storage_label','Athena')
+ st.sidebar.markdown('<div class="obs-brand">Observatorio</div><div class="obs-brand-sub">CUENTAS CONTABLES · STREAMLIT + '+storage_label.upper()+' · 0.13.1</div>',unsafe_allow_html=True)
  tag=hashlib.sha256(json.dumps(asdict(config),sort_keys=True).encode()).hexdigest()
  @st.cache_data(ttl=300,max_entries=128,show_spinner=False)
  def fetch(sql,cache_tag,_client):return _client.all(sql)[0]
@@ -66,9 +38,9 @@ def render_app(config,athena):
   image_columns={name:st.column_config.ImageColumn(name,width='medium') for name in ('Saldo','Variación') if name in display}
   if image_columns:
    selection=st.dataframe(display,hide_index=True,use_container_width=True,column_config=image_columns,row_height=52,selection_mode='single-row',on_select='rerun',key=key+'_rows_'+str(index)+'_'+hashlib.sha256(sql.encode()).hexdigest()[:12])
-   if selection.selection.rows:st.session_state['alerts_account']=frame.account_id.iloc[selection.selection.rows[0]]
+   if selection.selection.rows:st.session_state['history_account' if key=='history' else 'alerts_account']=frame.account_id.iloc[selection.selection.rows[0]]
   else:st.dataframe(display,hide_index=True,use_container_width=True)
-  left,middle,right=st.columns([1,3,1]);middle.caption(f'Página {index+1} · {len(frame)} filas · Lectura Athena: {state["handle"].get("bytes_scanned",0)/1024**2:.2f} MB')
+  left,middle,right=st.columns([1,3,1]);middle.caption(f'Página {index+1} · {len(frame)} filas · Lectura {storage_label}: {state["handle"].get("bytes_scanned",0)/1024**2:.2f} MB')
   if left.button('Anterior',disabled=index==0,key=key+'_prev'):state['page']-=1;st.rerun()
   if right.button('Siguiente',disabled=not next_token,key=key+'_next'):
    if len(state['tokens'])<=index+1:state['tokens'].append(next_token)
@@ -79,20 +51,31 @@ def render_app(config,athena):
  if pubs.empty:st.info('Publica primero una corrida con 10_Slow_System.ipynb.');return
  options=pubs.publication_id.tolist()
  initial=options.index(config.initial_publication_id) if config.initial_publication_id in options else 0
- pub=st.sidebar.selectbox('Corrida publicada',options,index=initial,format_func=lambda p:pubs.loc[pubs.publication_id==p,'run_id'].iloc[0][13:]+' · '+pd.to_datetime(pubs.loc[pubs.publication_id==p,'published_at'].iloc[0],utc=True).tz_convert(config.display_timezone).strftime('%Y-%m-%d %H:%M'))
+ if getattr(config,'external_publication_selector',False):
+  pub=options[initial]
+ else:
+  pub=st.sidebar.selectbox('Corrida publicada',options,index=initial,format_func=lambda p:pubs.loc[pubs.publication_id==p,'run_id'].iloc[0]+' · '+pd.to_datetime(pubs.loc[pubs.publication_id==p,'published_at'].iloc[0],utc=True).tz_convert(config.display_timezone).strftime('%Y-%m-%d %H:%M'))
  selected=pubs[pubs.publication_id==pub].iloc[0]
  @st.cache_data(ttl=300,max_entries=32,show_spinner=False)
  def read_view(uri,cache_tag,_client):
-  return _client.publication_manifest(uri).get('view')
+  manifest=_client.publication_manifest(uri)
+  if not manifest.get('view'):return None
+  return manifest['view'] | {'reference_interval':manifest.get('interval',{})}
  view=publication_view(['saldo','variacion'],[.025,.5,.975],labels={'saldo':'Saldo','variacion':'Variación'},
                        metrics=['SMAPE','MAE','RMSE','Coverage'],routing=['account_id','target'])
  try:
   view=read_view(selected.manifest_uri,tag,athena) or view
  except Exception:
   st.sidebar.caption('Se usan las etiquetas MAC de compatibilidad para esta publicación.')
- repo=Repository(config,selected.run_id,pub,int(selected.shards),mac2_events=view.get('interval_method')=='mad')
+ repo=Repository(config,selected.run_id,pub,int(selected.shards),mac2_events=view.get('mac2_events',view.get('interval_method')=='mad'))
+ if view.get('display_folds'):repo.display_folds=view['display_folds']
+ repo.reference_interval=view.get('reference_interval') or {'method':view.get('interval_method','percentiles'),'window':20,'multiplier':2.0}
+ repo.alert_method=view.get('alert_method','MAD publicado')
+ repo.persisted_alert_methods=view.get('persisted_alert_methods',False)
+ repo.ewma_scope=view.get('ewma_scope',{})
  targets={item['id']:item for item in view['targets']}
- page=st.sidebar.radio('Monitor',['Historia y budgets','Model Arena','Alertamientos'])
+ pages=['Historia y budgets','Model Arena','Alertamientos']
+ page=st.sidebar.radio('Monitor',pages,index=pages.index(getattr(config,'initial_page','Historia y budgets')))
  if st.sidebar.button('Actualizar resultados'):
   fetch.clear();result_page.clear();read_view.clear()
   for k in list(st.session_state):
@@ -119,7 +102,7 @@ def render_app(config,athena):
  with st.expander('Descargar salidas MAC publicadas'):
   st.caption('Engine 2: proyecciones y métricas. Engine 3: validación y alertamiento. Layout original publicado, con sus asignaciones históricas; descarga independiente de los filtros de pantalla.')
   engine=st.selectbox('Salida',['engine2','engine3'])
-  delivery_fold=st.selectbox('Tramo de la salida',['F1','F2','F3','FUTURO'])
+  delivery_fold=st.selectbox('Tramo de la salida',getattr(repo,'display_folds',['F1','F2','F3','FUTURO']))
   if st.button('Preparar descarga MAC'):
    try:
     with st.spinner('Preparando el CSV completo…'), TemporaryDirectory(prefix='mac-export-') as directory:
@@ -133,6 +116,8 @@ def render_app(config,athena):
    except Exception as exc:
     st.error('No se pudo preparar la descarga MAC: '+str(exc))
  st.title(page)
+ if getattr(repo,'display_folds',None)==['FUTURO']:
+  st.info('Ajuste final: historia observada y Horizonte de 20 cierres. No hay F1–F3 ni observados futuros para evaluar alertas. Las bandas sirven para visualizar el rango; los alertamientos del Horizonte quedan pendientes hasta disponer del observado.')
  with st.form('filters_'+page):
   a,b,c=st.columns(3)
   currency=a.selectbox('Divisa',['Todas']+currencies,index=(['Todas']+currencies).index('MXP') if 'MXP' in currencies else 0)
@@ -164,38 +149,87 @@ def render_app(config,athena):
     fig.update_layout(template='plotly_white',height=350,xaxis_title='Budget',margin={'t':15,'b':45,'l':10,'r':20})
     st.plotly_chart(fig,use_container_width=True)
   a,b=st.columns(2);sort=a.selectbox('Ordenar cuentas',['Cuenta','Budget','Divisa','Taxonomía']);desc=b.checkbox('Descendente')
-  accounts=paged(repo.inventory(filters,sort,desc),'history')
+  def decorate_history(frame):
+   import base64
+   from .account_previews import spark
+   from .common import literal
+   ids=','.join(literal(x) for x in frame.account_id)
+   previews=data('SELECT account_id,date,target,observed FROM '+repo.table('history')+' WHERE '+repo.where()+' AND account_id IN ('+ids+') ORDER BY account_id,date,target')
+   for target,label,color in [('saldo','Saldo','#1464a5'),('variacion','Variación','#02a5a5')]:
+    pictures={}
+    for account_id in frame.account_id:
+     g=previews[(previews.account_id==account_id)&(previews.target==target)].drop_duplicates('date').sort_values('date')
+     pictures[account_id]='data:image/png;base64,'+base64.b64encode(spark(g.date.tolist(),g.observed.to_numpy(),set(),color,target)).decode()
+    frame[label]=frame.account_id.map(pictures)
+   return frame
+  accounts=paged(repo.inventory(filters,sort,desc),'history',decorate=decorate_history)
+  st.caption('Selecciona una fila para observar la cuenta. Las miniaturas muestran la historia completa de saldo y variación, sin marcadores de alertamientos.')
   if accounts.empty:return
-  account=st.selectbox('Serie de la página',accounts.account_id.tolist())
+  if st.session_state.get('history_account') not in accounts.account_id.tolist():st.session_state['history_account']=accounts.account_id.iloc[0]
+  account=st.selectbox('Serie de la página',accounts.account_id.tolist(),key='history_account')
   history=data(repo.history(account))
   if history.empty or not history['target'].eq('saldo').any():
    st.info('Sin historia de saldo publicada para esta cuenta.')
    return
-  st.subheader('Historia de saldo · '+account)
-  view=st.radio('Vista de intervalos',VIEWS,index=2,horizontal=True,key='history_interval_view')
-  window_col, history_col, estimate_col=st.columns(3)
-  window=int(window_col.number_input('Cierres previos para calcular intervalos',min_value=2,value=WINDOW,step=1))
+  st.subheader('Historia de la cuenta · '+account)
+  st.caption('Bandas históricas descriptivas. En MAD el centro es el saldo observado de la fecha; Winner usa el protocolo separado del paso anterior. Cambiar esta vista no cambia el entrenamiento ni las alertas publicadas.')
+  view=st.radio('Vista de intervalos',('Percentiles','MAD','Z-score dinámico','EWMA causal','Superposición'),index=4,horizontal=True,key='history_interval_view')
+  window_col, history_col=st.columns(2)
+  window=int(window_col.number_input('Cierres previos para calcular intervalos',min_value=3,value=repo.reference_interval.get('window',WINDOW),step=1))
   full_history=history_col.checkbox('Ver historia completa')
-  show_estimates=estimate_col.checkbox('Mostrar Q50 publicado en F1–F3')
-  reference=intervals(history,window)
+  show_estimates=False
+  reference=intervals(history,window,multiplier=repo.reference_interval.get('multiplier',MAD_MULTIPLIER))
   try:
    daily=data(repo.daily(account))
   except Exception as exc:
    st.warning('No se pudieron consultar los cortes publicados de la cuenta. '+str(exc))
    daily=pd.DataFrame()
   points=fold_points(daily)
-  st.plotly_chart(history_bands_figure(reference,points,view,full_history=full_history,
-                                      show_estimates=show_estimates),use_container_width=True)
-  if view in ('Percentiles','Superposición'):
-   st.caption(f'Percentiles móviles Q2.5, Q50 y Q97.5 de los {window} saldos anteriores.')
-  if view in ('MAD','Superposición'):
-   st.caption(f'Envolvente descriptiva: saldo observado ± {MAD_MULTIPLIER} × {MAD_SCALE} × MAD de los {window-1} cambios entre los {window} saldos anteriores.')
   if view=='Superposición':
-   st.caption('Verde: intersección de las dos bandas en cada corte. La zona queda vacía donde no se cruzan.')
+   from .history_bands import all_history_envelopes
+   methods=st.multiselect('Envolventes visibles',['Percentiles','MAD','Z-score dinámico','EWMA causal'],default=['Percentiles','MAD','Z-score dinámico','EWMA causal'])
+   a,b=st.columns(2)
+   span=int(a.number_input('Span EWMA · memoria exponencial',min_value=2,value=20,step=1))
+   width=float(b.number_input('Ancho z-score y EWMA · múltiplo de σ',min_value=.1,value=2.,step=.1))
+   st.plotly_chart(all_history_envelopes(history,daily,methods,window=window,span=span,multiplier=width,full_history=full_history),use_container_width=True)
+   st.caption('Morado: Percentiles; azul: MAD; ámbar: z-score acumulado; verde: EWMA. Usa el selector o pulsa la leyenda para ocultar un método en ambos paneles. Z-score y EWMA se comparan con el mismo múltiplo de σ. Son referencias descriptivas, no intervalos predictivos calibrados.')
+  elif view=='EWMA causal':
+   from .history_bands import ewma_history_figure
+   ewma_span=int(st.number_input('Span EWMA · memoria exponencial',min_value=2,value=20,step=1))
+   ewma_k=float(st.number_input('Ancho de la envolvente EWMA · múltiplo de σ',min_value=.1,value=2.,step=.1))
+   st.plotly_chart(ewma_history_figure(history,daily,span=ewma_span,multiplier=ewma_k,full_history=full_history),use_container_width=True)
+   st.caption(f'EWMA causal: media y dispersión exponenciales calculadas solo con cierres anteriores. Span {ewma_span}, α = {2/(ewma_span+1):.3f}; mínimo 5 observaciones previas. Límites = media anterior ± {ewma_k:g}σ anterior. Responde después de los saltos: no garantiza envolverlos ni representa cobertura predictiva calibrada. La ventana móvil corresponde a las otras vistas. No modifica entrenamiento ni Alertamientos.')
+  elif view=='Z-score dinámico':
+   from .historical_sigma import history_figure as sigma_history_figure
+   wide=history.pivot(index='date',columns='target',values='observed').sort_index().rename(columns={'saldo':'balance','variacion':'variation'}).reset_index()
+   fig,_=sigma_history_figure(wide)
+   fig.layout.annotations[0].text='Historia de saldo'
+   fig.layout.annotations[1].text='Historia de variación'
+   if not full_history and not points.empty:
+    dates=pd.to_datetime(wide.date)
+    first=points.index.min()
+    start=dates.iloc[max(0,dates.searchsorted(first)-CONTEXT)]
+    fig.update_xaxes(range=[start,dates.max()])
+   for date,fold in points['fold'].items() if not points.empty else []:
+    fig.add_vline(x=date.isoformat(),line_dash='dot',line_color='#526b83',row='all',col=1)
+   st.plotly_chart(fig,use_container_width=True)
+   st.caption('Z-score dinámico original: (observado − media anterior) / σ anterior. Referencia acumulada con datos estrictamente anteriores, σ poblacional y mínimo 5 observaciones. Verde: ±1σ; amarillo: 1–2σ; rojo: 2–3σ; valores mayores quedan fuera del sombreado. No es un intervalo predictivo calibrado. Los controles de ventana y puntual publicado corresponden a las otras vistas.')
+  else:
+   st.plotly_chart(connected_history_figure(history,daily,view,window=window,
+                                       multiplier=repo.reference_interval.get('multiplier',MAD_MULTIPLIER),
+                                       full_history=full_history,show_estimates=show_estimates),use_container_width=True)
+  if view=='Percentiles':
+   st.caption(f'Percentiles móviles Q2.5, Q50 y Q97.5 de los {window} saldos anteriores.')
+  if view=='MAD':
+   st.caption(f'Envolvente descriptiva: saldo observado ± {repo.reference_interval.get('multiplier',MAD_MULTIPLIER)} × {MAD_SCALE} × MAD de los {window-1} cambios entre los {window} saldos anteriores.')
+   widths=(reference.mad_high-reference.mad_low).dropna()
+   if len(widths):
+    zero=int(widths.eq(0).sum())
+    st.info(f'MAD sí se calcula. Ancho mediano: {widths.median():,.2f} en moneda de la cuenta. {zero} de {len(widths)} cierres tienen ancho cero ({zero/len(widths):.1%}). Una banda estrecha puede quedar oculta por la línea a esta escala. Si predominan cambios iguales, MAD puede llegar a cero aunque haya saltos aislados; entonces la banda colapsa sobre el saldo observado o sobre cero en variación.')
   if not full_history and not points.empty:
    st.caption(f'La vista abre hasta {CONTEXT} cierres antes del primer fold. Puedes ver toda la historia publicada con el control superior.')
   if show_estimates and (points.empty or points['model_q50'].isna().all()):
-   st.info('Esta cuenta no tiene estimaciones Q50 publicadas al inicio de F1–F3.')
+   st.info('Esta cuenta no tiene estimaciones puntuales publicadas al inicio de F1–F3.')
   available = 'mad_low' if view=='MAD' else 'pct_low'
   if reference[available].isna().all():
    st.info('La historia disponible no completa la ventana de referencia seleccionada.')
@@ -205,9 +239,9 @@ def render_app(config,athena):
   options=list(targets)+(['Ambos'] if len(targets)>1 else [])
   target=a.selectbox('Objetivo',options,format_func=lambda name:targets.get(name,{}).get('label',name))
   metric=b.selectbox('Métrica',view['metrics'])
-  fold=c.selectbox('Evaluación',['F1–F3','F1','F2','F3'])
+  fold=c.selectbox('Evaluación',['F1–F3','F1','F2','F3']+(['TEST'] if storage_label=='SQLite' else []))
   mode=st.radio('Resultado mostrado',['Mejor por input','Winner operativo'],horizontal=True)
-  st.caption('F1–F3 participaron en selección. Los filtros consultan las asignaciones operativas publicadas.')
+  st.caption('Configuración fija; TEST es el bloque reservado.' if storage_label=='SQLite' else 'F1–F3 participaron en selección. Los filtros consultan las asignaciones operativas publicadas.')
   raw=data(repo.metrics(filters,None if fold=='F1–F3' else fold))
   if raw.empty:st.info('No hay métricas evaluadas para esta población. Las asignaciones zero-shot no implican evaluación individual de todos los candidatos.');return
   if currency=='Todas':
@@ -302,5 +336,6 @@ def render_app(config,athena):
     except Exception as exc:st.warning('No se pudo leer el registro de HPO de esta publicación: '+str(exc))
 
  else:
+  if storage_label=='SQLite':st.caption('Engine 3 oficial donde hay FX (MXP en este snapshot).')
   from .alerts_view import render_alerts
   render_alerts(repo,data,paged,filters)

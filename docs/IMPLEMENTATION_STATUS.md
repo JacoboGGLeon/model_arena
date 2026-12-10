@@ -1,3 +1,5 @@
+> Perfil histórico de compatibilidad. Para 0.1.10.1.post6 usa [ADA Run All](ADA_RUN_ALL.md) y los notebooks de `notebooks/ada_0110/`.
+
 # Estado de implementación y límites de evidencia
 
 Esta entrega es un versión 0.1 y separa dos rutas ejecutables:

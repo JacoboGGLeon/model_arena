@@ -1,0 +1,36 @@
+{
+  "source": {
+    "kind": "athena",
+    "region": "us-east-1",
+    "catalog": "AwsDataCatalog",
+    "database": "<DATABASE_ENGINE1>",
+    "table": "<ENGINE1_TABLE>",
+    "fx_database": "<DATABASE_FX>",
+    "fx_table": "<FX_TABLE>",
+    "workgroup": "<WORKGROUP>",
+    "query_output": "s3://<BUCKET>/<PREFIX>/athena_results/",
+    "unload_s3": "s3://<BUCKET>/<PREFIX>/source/",
+    "account_limit": 0,
+    "observations_limit": 0,
+    "metadata_load_date": null,
+    "cutoff_date": null
+  },
+  "calendar_path": "private/calendar_ada_exact.parquet",
+  "dataset_dir": "datasets/ada_real_0110",
+  "training": {
+    "epochs": 75,
+    "hpo_trials": 15,
+    "hpo_epochs": 15,
+    "device": "cuda",
+    "batch_size": 128,
+    "samples_per_epoch": 4096,
+    "cpu_threads": 4
+  },
+  "publication": {
+    "enabled": true,
+    "region": "us-east-1",
+    "database": "<PUBLICATION_DATABASE>",
+    "table_prefix": "ma01101",
+    "s3_prefix": "s3://<BUCKET>/<PREFIX>/publications/"
+  }
+}

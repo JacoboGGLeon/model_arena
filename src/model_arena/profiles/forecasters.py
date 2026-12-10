@@ -94,11 +94,9 @@ class TorchDefinition:
 
 @lru_cache(maxsize=1)
 def model_definitions() -> dict[str, ForecasterDefinition]:
-    from .tree import LightGBMDefinition
 
     definitions = {name: TorchDefinition(name) for name in FAMILIES}
     definitions["encoder_decoder"] = TorchDefinition("encoder_decoder", encoder_search=True)
-    definitions["lightgbm"] = LightGBMDefinition()
     for entry in entry_points(group="model_arena.mac_models"):
         if entry.name in definitions:
             raise ValueError(f"Duplicate MAC model definition: {entry.name}")

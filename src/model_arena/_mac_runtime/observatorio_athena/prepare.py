@@ -154,7 +154,7 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
  raw_files.extend((len(raw_roots),p,root) for p in mac3_metadata)
  paths.extend(p for _,p,_ in raw_files)
  signature=source_signature(paths)
- data_modules=['prepare.py','schemas.py','common.py','alert_taxonomy.py','historical_sigma.py','observed_quantiles.py','mac_rules_reference.py','mac2_events.py']
+ data_modules=['prepare.py','schemas.py','common.py','alert_taxonomy.py','historical_sigma.py','observed_quantiles.py','historical_bands.py','mac_rules_reference.py','mac2_events.py']
  code_hashes={name:sha(Path(__file__).parent/name) for name in data_modules}
  preparation_signature=hashlib.sha256(json.dumps(dict(source=signature,shards=config.shards,delivery_load_date=config.delivery_load_date,code=code_hashes),sort_keys=True).encode()).hexdigest()
  out=Path(out).expanduser().resolve()
@@ -351,7 +351,7 @@ def prepare(run,out,config,*,delivery_dirs=(),training_path=None,progress=print)
    report.get('config',{}).get('curvas',{}).get('objectives',['saldo','variacion']),
    [] if mad else [.025,.5,.975],labels={'saldo':'Saldo','variacion':'Variación'},
    units={'saldo':'Moneda nativa','variacion':'Moneda nativa'},
-   metrics=['SMAPE','MAE','RMSE'] if mad else ['SMAPE','MAE','RMSE','Coverage'],routing=['account_id','target']) | {'interval_method':interval['method']},
+   metrics=['SMAPE','MAE','RMSE'] if mad else ['SMAPE','MAE','RMSE','Coverage'],routing=['account_id','target']) | {'interval_method':interval['method'], 'reference_interval':interval, 'point_label':'Puntual', 'historical_band_role':'descriptive', 'winner_band_role':'postprocessed' if mad else 'learned_quantiles'},
   population_hashes=population_hashes,engine3_reference_sha256=REFERENCE_SHA256,training_available=bool(training_path),delivery_load_date=str(load_date),created_at=datetime.now(timezone.utc).isoformat())
  manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
  for name in ['_context.parquet','_sorted_source.parquet']:(out/name).unlink(missing_ok=True)

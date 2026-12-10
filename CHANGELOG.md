@@ -1,3 +1,22 @@
+# Changelog
+
+## 0.1.10.1.post6
+
+- ADA Run All sobre 0.1.10: DLinear con covariables, TiDE y TFT-GRU compacto,
+  X3, normalización afín por ventana y RMSE del puntual; objetivos independientes.
+- Snapshot y ventanas persistidos sin topes de cuentas/historia; solo entrenables
+  ajustan pesos. Inferencia para entrenables y atípicas con contexto completo.
+- Dos protocolos didácticos ejecutables, fijo y HPO, con checkpoint de pesos,
+  optimizador, scheduler, RNG y estado del sampler para reanudar.
+- EWMA por defecto y Percentiles para comparar: bandas, alertamientos MAC,
+  conteos, filtros, miniaturas y detalle desde postproceso persistido.
+- Fast conserva Saldo, Variación, Timeline y sus cuatro composiciones.
+- Publicación por corrida en S3/Glue, layouts Engine 2/3 y COMMIT propio;
+  el código público no contiene configuración ni series corporativas.
+- Se retira LightGBM de esta línea. El perfil histórico conserva las restantes
+  APIs; sus guías se identifican como material de compatibilidad.
+- Locks portables, fsync compatible con Windows y hashes de runtime con LF.
+
 # 0.1.10
 
 - Add six independent MAC profiles with validated per-objective trial budgets and balanced input allocation.

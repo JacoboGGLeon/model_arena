@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import fcntl
 import os
 from contextlib import contextmanager
 from ..disk import check_space
@@ -148,15 +147,24 @@ class MacProject:
 
     @contextmanager
     def exclusive(self):
-        with (self.path / ".stage.lock").open("a") as lock:
+        with (self.path / ".stage.lock").open("a+b") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
+                if os.name == "nt":
+                    import msvcrt
+                    lock.write(b"0"); lock.flush(); lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
                 raise RuntimeError("Este proyecto ya tiene una etapa activa") from exc
             try:
                 yield
             finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+                if os.name == "nt":
+                    lock.seek(0); msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
 
     def _stage(self, stage):
         with self.exclusive():
