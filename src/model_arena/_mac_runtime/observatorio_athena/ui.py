@@ -73,6 +73,8 @@ def render_app(config,athena):
  repo.alert_method=view.get('alert_method','MAD publicado')
  repo.persisted_alert_methods=view.get('persisted_alert_methods',False)
  repo.ewma_scope=view.get('ewma_scope',{})
+ repo.history_views=view.get('history_views')
+ repo.history_default=view.get('history_default')
  targets={item['id']:item for item in view['targets']}
  pages=['Historia y budgets','Model Arena','Alertamientos']
  page=st.sidebar.radio('Monitor',pages,index=pages.index(getattr(config,'initial_page','Historia y budgets')))
@@ -172,8 +174,15 @@ def render_app(config,athena):
    st.info('Sin historia de saldo publicada para esta cuenta.')
    return
   st.subheader('Historia de la cuenta · '+account)
-  st.caption('Bandas históricas descriptivas. En MAD el centro es el saldo observado de la fecha; Winner usa el protocolo separado del paso anterior. Cambiar esta vista no cambia el entrenamiento ni las alertas publicadas.')
-  view=st.radio('Vista de intervalos',('Percentiles','MAD','Z-score dinámico','EWMA causal','Superposición'),index=4,horizontal=True,key='history_interval_view')
+  restricted=bool(repo.history_views)
+  if restricted:
+   st.caption('Referencias históricas de EWMA y Percentiles. En Alertamientos, las bandas de Winner acompañan el puntual de cada paso. Esta comparación descriptiva no cambia el entrenamiento ni las alertas guardadas.')
+  else:
+   st.caption('Bandas históricas descriptivas. En MAD el centro es el saldo observado de la fecha; Winner usa el protocolo separado del paso anterior. Cambiar esta vista no cambia el entrenamiento ni las alertas publicadas.')
+  choices=tuple(repo.history_views) if restricted else ('Percentiles','MAD','Z-score dinámico','EWMA causal','Superposición')
+  default=repo.history_default if restricted else 'Superposición'
+  key='history_interval_view_'+repo.alert_method if restricted else 'history_interval_view'
+  view=st.radio('Vista de intervalos',choices,index=choices.index(default),horizontal=True,key=key)
   window_col, history_col=st.columns(2)
   window=int(window_col.number_input('Cierres previos para calcular intervalos',min_value=3,value=repo.reference_interval.get('window',WINDOW),step=1))
   full_history=history_col.checkbox('Ver historia completa')
@@ -187,12 +196,13 @@ def render_app(config,athena):
   points=fold_points(daily)
   if view=='Superposición':
    from .history_bands import all_history_envelopes
-   methods=st.multiselect('Envolventes visibles',['Percentiles','MAD','Z-score dinámico','EWMA causal'],default=['Percentiles','MAD','Z-score dinámico','EWMA causal'])
+   methods_available=[x for x in choices if x!='Superposición']
+   methods=st.multiselect('Envolventes visibles',methods_available,default=methods_available)
    a,b=st.columns(2)
    span=int(a.number_input('Span EWMA · memoria exponencial',min_value=2,value=20,step=1))
-   width=float(b.number_input('Ancho z-score y EWMA · múltiplo de σ',min_value=.1,value=2.,step=.1))
+   width=float(b.number_input('Ancho EWMA · múltiplo de σ' if restricted else 'Ancho z-score y EWMA · múltiplo de σ',min_value=.1,value=2.,step=.1))
    st.plotly_chart(all_history_envelopes(history,daily,methods,window=window,span=span,multiplier=width,full_history=full_history),use_container_width=True)
-   st.caption('Morado: Percentiles; azul: MAD; ámbar: z-score acumulado; verde: EWMA. Usa el selector o pulsa la leyenda para ocultar un método en ambos paneles. Z-score y EWMA se comparan con el mismo múltiplo de σ. Son referencias descriptivas, no intervalos predictivos calibrados.')
+   st.caption('Morado: Percentiles; verde: EWMA. Puedes superponer ambos u ocultarlos con la leyenda. Son referencias descriptivas, no intervalos predictivos calibrados.' if restricted else 'Morado: Percentiles; azul: MAD; ámbar: z-score acumulado; verde: EWMA. Usa el selector o pulsa la leyenda para ocultar un método en ambos paneles. Z-score y EWMA se comparan con el mismo múltiplo de σ. Son referencias descriptivas, no intervalos predictivos calibrados.')
   elif view=='EWMA causal':
    from .history_bands import ewma_history_figure
    ewma_span=int(st.number_input('Span EWMA · memoria exponencial',min_value=2,value=20,step=1))
@@ -221,7 +231,7 @@ def render_app(config,athena):
   if view=='Percentiles':
    st.caption(f'Percentiles móviles Q2.5, Q50 y Q97.5 de los {window} saldos anteriores.')
   if view=='MAD':
-   st.caption(f'Envolvente descriptiva: saldo observado ± {repo.reference_interval.get('multiplier',MAD_MULTIPLIER)} × {MAD_SCALE} × MAD de los {window-1} cambios entre los {window} saldos anteriores.')
+   st.caption(f"Envolvente descriptiva: saldo observado ± {repo.reference_interval.get('multiplier',MAD_MULTIPLIER)} × {MAD_SCALE} × MAD de los {window-1} cambios entre los {window} saldos anteriores.")
    widths=(reference.mad_high-reference.mad_low).dropna()
    if len(widths):
     zero=int(widths.eq(0).sum())
@@ -231,7 +241,7 @@ def render_app(config,athena):
   if show_estimates and (points.empty or points['model_q50'].isna().all()):
    st.info('Esta cuenta no tiene estimaciones puntuales publicadas al inicio de F1–F3.')
   available = 'mad_low' if view=='MAD' else 'pct_low'
-  if reference[available].isna().all():
+  if view in ('MAD','Percentiles') and reference[available].isna().all():
    st.info('La historia disponible no completa la ventana de referencia seleccionada.')
   st.download_button('Descargar historia y z-score de la cuenta',history.to_csv(index=False),file_name='historia_'+account+'.csv')
  elif page=='Model Arena':

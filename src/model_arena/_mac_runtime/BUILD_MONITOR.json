@@ -57,7 +57,7 @@
     "observatorio_athena/schemas.py": "2c3898f0ca60221221308a19c3e63150affa1b52eb2abd14f87d84d453de625b",
     "observatorio_athena/theme.py": "3462d240e3ffc5cc74aebe5c511074efaa31d34959a1e843672533aa9079af78",
     "observatorio_athena/training_charts.py": "eed2323e5ead80858f72dba217a41d42b7d08679668de66fe2e19c11d0f4e136",
-    "observatorio_athena/ui.py": "8dc44ee4040d75a7e788f9c69384f89f484d6160a2e955a8e9e903ced45c0f65",
+    "observatorio_athena/ui.py": "b1dd15e476a4ff4b70b497d162fe13764cc3c701eac49513d9af87acae45dbca",
     "publicar.py": "f55e3450c881eb3b00af581227484d4d22412b65f532582f134602c8e6aab498",
     "scripts/runtime_bootstrap.py": "a3ede52df2e9b0bb66e8f253143261c9bff9e3b4c6c44124d90e6866e0583ff5"
   },

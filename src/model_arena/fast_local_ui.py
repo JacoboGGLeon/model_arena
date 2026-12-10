@@ -152,7 +152,11 @@ class LocalQueries:
                                 metrics=["SMAPE","MAE","RMSE"],routing=["account_id","target"])
         folds = self.publication.get('folds') or (["F1","F2","F3","FUTURO"] if self.original else ["F1","F2","F3","TEST","FUTURO"])
         reference='percentiles' if self.method=='Percentiles publicados' else 'mad'
-        return {"view":view | {"interval_method":reference,'mac2_events':True,"display_folds":folds,'alert_method':self.method,'persisted_alert_methods':True,'ewma_scope':self.ewma_scope},
+        history={}
+        if self.publication.get('base_band_method')=='Percentiles':
+            history={'history_views':['EWMA causal','Percentiles','Superposición'],
+                     'history_default':'EWMA causal' if self.method=='EWMA experimental' else 'Percentiles'}
+        return {"view":view | history | {"interval_method":reference,'mac2_events':True,"display_folds":folds,'alert_method':self.method,'persisted_alert_methods':True,'ewma_scope':self.ewma_scope},
                 "interval":{"method":reference,"window":20,"multiplier":2}}
 
     def all(self, sql):
