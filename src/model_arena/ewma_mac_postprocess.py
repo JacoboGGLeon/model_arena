@@ -48,7 +48,7 @@ def prepare(base,snapshot,force=False,*,data=None,fx=None,panel=None):
         engine=root/'engine3_mac2.parquet'
         if engine.exists():
             official=pd.read_parquet(engine)
-            for col in official.select_dtypes(include=['object','str']):official[col]=official[col].map(lambda v:str(v) if pd.notna(v) else None)
+            for col in official.select_dtypes(include=['object','string']):official[col]=official[col].map(lambda v:str(v) if pd.notna(v) else None)
         else:official=pd.read_sql_query('SELECT * FROM engine3_mac2 WHERE 0',conn)
         official.to_sql('engine3_ewma_mac2',conn,index=False,if_exists='replace')
         meta['mac_rules']='OriginalMacRules / MAC 2'

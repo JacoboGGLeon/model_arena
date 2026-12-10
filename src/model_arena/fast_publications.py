@@ -139,7 +139,7 @@ def build(base,run,model=None,*,panel=None,fx=None):
                 source_file=report_root/(table+'.parquet')
                 if source_file.exists():
                     official=pd.read_parquet(source_file)
-                    for col in official.select_dtypes(include=['object','str']):
+                    for col in official.select_dtypes(include=['object','string']):
                         official[col]=official[col].map(lambda value:str(value) if pd.notna(value) else None)
                     official.to_sql(table,conn,index=False,if_exists='replace')
         for name,df in dict(inventory=inventory,history=history,daily_raw=daily,events=events,original_candidates=candidates,original_winners=winners,learning=learning).items():df.to_sql(name,conn,index=False,if_exists='replace')

@@ -191,7 +191,7 @@ class ADARun:
                     dest=self.path/'fast'/(model+'-ewma-mac')
                     engine2_layout(forecasts,scores,dest)
                     official=pd.read_parquet(dest/'engine2_mac2.parquet')
-                    for col in official.select_dtypes(include=['object','str']):official[col]=official[col].map(lambda v:str(v) if pd.notna(v) else None)
+                    for col in official.select_dtypes(include=['object','string']):official[col]=official[col].map(lambda v:str(v) if pd.notna(v) else None)
                     official.to_sql('engine2_ewma_mac2',conn,index=False,if_exists='replace');conn.commit()
         return self._stage('postprocess',execute)
 
